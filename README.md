@@ -17,7 +17,7 @@ Server hanya mendengarkan koneksi lokal perangkat. Data yang dimasukkan tersimpa
 1. Buka **Inventaris BMN**, cari aset contoh, kemudian tekan **QR**.
 2. Dari menu **Pindai QR**, masukkan `SATRIA:BMN:001` untuk menguji pencarian QR tanpa kamera.
 3. Buka **Monitoring kondisi**, pilih **Catat pemeriksaan**, ubah kondisi, lalu simpan. Dashboard dan riwayat akan berubah.
-4. Buka **Impor data**, unduh template, isi CSV dengan data yang telah diverifikasi, lalu unggah. Sistem akan memeriksa kolom wajib dan duplikasi `kode_barang + nup` sebelum data valid ditambahkan.
+4. Buka **Impor data**, unduh template, isi CSV (pemisah koma maupun titik koma dari Excel berbahasa Indonesia didukung) dengan data yang telah diverifikasi, lalu unggah. Sistem akan memeriksa kolom wajib dan duplikasi `kode_barang + nup` sebelum data valid ditambahkan.
 5. Buka **Laporan**, pilih filter, lalu ekspor CSV atau pilih **Cetak / PDF**.
 
 ## Yang sudah berfungsi
@@ -40,6 +40,16 @@ Server hanya mendengarkan koneksi lokal perangkat. Data yang dimasukkan tersimpa
 - Kamera dan pembacaan QR bergantung pada dukungan browser serta izin perangkat.
 
 Rencana penerapan produksi, skema data, keamanan, dan langkah replikasi tersedia pada [RANCANGAN-TEKNIS.md](RANCANGAN-TEKNIS.md). Konsep inovasi dan indikator keberhasilan tersedia pada [KONSEP-INOVASI.md](KONSEP-INOVASI.md).
+
+## Logo & aset visual
+
+Logo resmi aplikasi ada di folder `assets/`:
+
+- `logo-satria-bmn.png` — logo utama (640×640, latar transparan).
+- `logo-256.png` — logo sidebar, kop laporan cetak, dan label QR.
+- `favicon-32.png`, `favicon-64.png`, `apple-touch-icon.png` — ikon tab browser dan layar utama HP.
+
+Tema warna antarmuka (navy & emas) mengikuti logo dan diatur lewat variabel CSS di awal `css/app.css`.
 
 ## Berkas data
 

@@ -31,7 +31,13 @@
   }
 
   function today() {
-    return new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  function assetKey(code, register) {
+    return `${String(code || "").trim()}|${String(register || "").trim()}`.toUpperCase();
   }
 
   function localDate(value) {
@@ -245,7 +251,7 @@
         <td class="code-cell">${escapeHTML(asset.code)}<span>NUP ${escapeHTML(asset.register)}</span></td>
         <td>${escapeHTML(asset.location)}<span class="muted-cell">${escapeHTML(asset.responsible)}</span></td>
         <td>${conditionBadge(asset.condition)}</td>
-        <td><strong>${formatDate(asset.lastInspection)}</strong><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
+        <td class="inspection-cell"><strong>${formatDate(asset.lastInspection)}</strong><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
         <td><div class="table-actions">
           <button class="table-action" data-action="qr" data-id="${escapeHTML(asset.id)}" type="button">QR</button>
           <button class="table-action" data-action="detail" data-id="${escapeHTML(asset.id)}" type="button">Detail</button>
@@ -331,17 +337,31 @@
     $$(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.route === route));
     $("#page-title").textContent = pageMeta[route].title;
     $("#page-eyebrow").textContent = pageMeta[route].eyebrow;
+    document.title = `${pageMeta[route].title} | SATRIA BMN`;
+    if (window.location.hash.slice(1) !== route) {
+      try { window.history.pushState(null, "", `#${route}`); } catch (error) { /* file:// dapat membatasi history */ }
+    }
     closeMobileMenu();
+    window.scrollTo(0, 0);
   }
 
   function closeMobileMenu() {
     document.body.classList.remove("menu-open");
+    const button = $("#mobile-menu-button");
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleMobileMenu() {
+    const open = document.body.classList.toggle("menu-open");
+    $("#mobile-menu-button").setAttribute("aria-expanded", String(open));
   }
 
   function openModal(content) {
     stopScanner();
-    state.previousFocus = document.activeElement;
+    if ($("#modal-layer").hidden) state.previousFocus = document.activeElement;
+    closeMobileMenu();
     $("#modal-content").innerHTML = content;
+    $("#modal").scrollTop = 0;
     $("#modal-layer").hidden = false;
     document.body.style.overflow = "hidden";
     window.setTimeout(() => {
@@ -390,7 +410,7 @@
         <div class="form-field"><label for="asset-responsible">Penanggung jawab</label><input id="asset-responsible" name="responsible" value="${escapeHTML(asset.responsible)}" /></div>
         <div class="form-field"><label for="asset-condition">Kondisi saat ini</label><select id="asset-condition" name="condition">${conditionOptions(asset.condition)}</select></div>
         <div class="form-field"><label for="asset-status">Status</label><select id="asset-status" name="status">${statusOptions(asset.status)}</select></div>
-        <div class="form-field"><label for="asset-inspection">Tanggal pemeriksaan terakhir</label><input id="asset-inspection" name="lastInspection" type="date" value="${escapeHTML(asset.lastInspection || "")}" /></div>
+        <div class="form-field"><label for="asset-inspection">Tanggal pemeriksaan terakhir</label><input id="asset-inspection" name="lastInspection" type="date" max="${today()}" value="${escapeHTML(asset.lastInspection || "")}" /></div>
         <div class="form-field form-field--full"><label for="asset-notes">Keterangan</label><textarea id="asset-notes" name="notes" placeholder="Catatan singkat aset atau tindak lanjut">${escapeHTML(asset.notes)}</textarea><span class="form-hint">Token QR dibuat otomatis dan tidak memuat nilai atau NUP aset.</span></div>
         <div class="form-actions"><button class="button button--secondary" type="button" data-close-modal="true">Batal</button><button class="button button--primary" type="submit">${existing ? "Simpan perubahan" : "Simpan aset"}</button></div>
       </form>
@@ -487,7 +507,8 @@
       notes: data.get("notes"),
       qrToken: data.get("qrToken")
     };
-    const duplicate = state.assets.some((asset) => asset.id !== payload.id && asset.code === payload.code && asset.register === payload.register);
+    const key = assetKey(payload.code, payload.register);
+    const duplicate = state.assets.some((asset) => asset.id !== payload.id && assetKey(asset.code, asset.register) === key);
     if (duplicate) {
       showFormError(form, "Kombinasi kode barang dan NUP sudah ada pada inventaris lokal.");
       return;
@@ -512,7 +533,7 @@
 
   async function handleInspectionSubmit(form) {
     const data = new FormData(form);
-    await SATRIA_DB.addInspection({
+    const result = await SATRIA_DB.addInspection({
       assetId: data.get("assetId"),
       date: data.get("date"),
       condition: data.get("condition"),
@@ -523,7 +544,9 @@
     await refreshData();
     renderAll();
     closeModal();
-    showToast("Pemeriksaan kondisi tersimpan dan dashboard diperbarui.");
+    showToast(result.updatedAsset
+      ? "Pemeriksaan kondisi tersimpan dan dashboard diperbarui."
+      : "Pemeriksaan tersimpan sebagai riwayat. Kondisi aset tidak diubah karena ada pemeriksaan yang lebih baru.");
   }
 
   function showFormError(form, message) {
@@ -567,12 +590,19 @@
     downloadText(filename, assetsToCsv(assets), "text/csv;charset=utf-8");
   }
 
+  function detectDelimiter(source) {
+    const firstLine = source.split(/\r?\n/, 1)[0] || "";
+    const count = (character) => firstLine.split(character).length - 1;
+    return count(";") > count(",") ? ";" : ",";
+  }
+
   function parseCsv(text) {
     const rows = [];
     let row = [];
     let field = "";
     let quoted = false;
     const source = String(text || "").replace(/^\uFEFF/, "");
+    const delimiter = detectDelimiter(source);
     for (let index = 0; index < source.length; index += 1) {
       const char = source[index];
       const next = source[index + 1];
@@ -581,7 +611,7 @@
           field += '"';
           index += 1;
         } else quoted = !quoted;
-      } else if (char === "," && !quoted) {
+      } else if (char === delimiter && !quoted) {
         row.push(field);
         field = "";
       } else if (char === "\n" && !quoted) {
@@ -620,7 +650,7 @@
     const value = (row, header) => String(row[index[header]] == null ? "" : row[index[header]]).trim();
     const errors = [];
     const valid = [];
-    const keys = new Set(state.assets.map((asset) => `${asset.code}|${asset.register}`.toUpperCase()));
+    const keys = new Set(state.assets.map((asset) => assetKey(asset.code, asset.register)));
     const inFile = new Set();
     rows.slice(1).forEach((row, offset) => {
       const line = offset + 2;
@@ -631,13 +661,14 @@
       const condition = normalizeCondition(value(row, "kondisi"));
       const year = Number(value(row, "tahun_perolehan"));
       const amountText = value(row, "nilai_perolehan");
-      const amount = Number(amountText.replace(/[^0-9-]/g, ""));
+      // Nilai rupiah: buang pemisah ribuan & desimal ",00" ala Excel Indonesia.
+      const amount = amountText ? Number(amountText.replace(/,\d{1,2}$/, "").replace(/[^0-9-]/g, "")) : NaN;
       const issues = [];
       if (!code || !register || !name || !location) issues.push("kode barang, NUP, nama barang, dan lokasi wajib diisi");
       if (!condition) issues.push("kondisi harus Baik, Rusak Ringan, Rusak Berat, atau Tidak Ditemukan");
       if (!Number.isInteger(year) || year < 1900 || year > new Date().getFullYear()) issues.push("tahun perolehan tidak valid");
       if (!Number.isFinite(amount) || amount < 0) issues.push("nilai perolehan tidak valid");
-      const key = `${code}|${register}`.toUpperCase();
+      const key = assetKey(code, register);
       if (keys.has(key) || inFile.has(key)) issues.push("kombinasi kode barang dan NUP duplikat");
       if (issues.length) {
         errors.push(`Baris ${line}: ${issues.join("; ")}.`);
@@ -656,7 +687,7 @@
         location,
         responsible: value(row, "penanggung_jawab") || "-",
         condition,
-        status: statuses.includes(value(row, "status")) ? value(row, "status") : "Aktif",
+        status: statuses.find((item) => item.toLocaleLowerCase("id") === value(row, "status").toLocaleLowerCase("id")) || "Aktif",
         notes: value(row, "keterangan"),
         lastInspection: ""
       });
@@ -731,13 +762,15 @@
     if (!asset) return;
     let svg;
     try { svg = SATRIA_QR.toSvg(asset.qrToken, `QR Code ${asset.name}`); } catch (error) { showToast(error.message, true); return; }
-    const popup = window.open("", "_blank", "noopener,noreferrer,width=480,height=600");
+    const popup = window.open("", "_blank", "width=480,height=640");
     if (!popup) {
       showToast("Peramban memblokir jendela cetak. Izinkan pop-up lalu coba kembali.", true);
       return;
     }
-    popup.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Label QR SATRIA BMN</title><style>body{font-family:Arial,sans-serif;margin:0;padding:24px;color:#17211d}.label{width:300px;border:1px solid #17211d;padding:16px;text-align:center}.brand{color:#0f5b3f;font-weight:800;letter-spacing:.08em}.label h1{font-size:16px;margin:7px 0}.label p{font-size:11px;margin:4px 0;color:#415348}.qr{width:210px;height:210px;margin:14px auto}.token{font-family:monospace;font-size:10px}@media print{body{padding:0}.label{border:0}}</style></head><body><div class="label"><div class="brand">SATRIA BMN</div><h1>${escapeHTML(asset.name)}</h1><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)}</p><div class="qr">${svg}</div><p class="token">${escapeHTML(asset.qrToken)}</p><p>Keputusan internal · ${escapeHTML(SATRIA_CONFIG.organization)}</p></div><script>window.onload=function(){window.print();};<\/script></body></html>`);
+    const logoUrl = new URL("assets/logo-256.png", window.location.href).href;
+    popup.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Label QR SATRIA BMN</title><style>body{font-family:Arial,sans-serif;margin:0;padding:24px;color:#17211d}.label{width:300px;border:1px solid #17211d;padding:16px;text-align:center}.brand{display:flex;align-items:center;justify-content:center;gap:8px;color:#0f1d3d;font-weight:800;letter-spacing:.08em}.brand img{width:40px;height:40px}.brand span{color:#b8871f}.label h1{font-size:16px;margin:7px 0}.label p{font-size:11px;margin:4px 0;color:#415348}.qr{width:210px;height:210px;margin:14px auto}.token{font-family:monospace;font-size:10px}@media print{body{padding:0}.label{border:0}}</style></head><body><div class="label"><div class="brand"><img src="${escapeHTML(logoUrl)}" alt=""><b>SATRIA <span>BMN</span></b></div><h1>${escapeHTML(asset.name)}</h1><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)}</p><div class="qr">${svg}</div><p class="token">${escapeHTML(asset.qrToken)}</p><p>Keperluan internal · ${escapeHTML(SATRIA_CONFIG.organization)}</p></div><script>window.onload=function(){window.focus();window.print();};<\/script></body></html>`);
     popup.document.close();
+    popup.opener = null;
   }
 
   function showToast(message, isError) {
@@ -848,6 +881,10 @@
 
   function bindEvents() {
     document.addEventListener("click", (event) => {
+      if (document.body.classList.contains("menu-open") && !event.target.closest(".sidebar, #mobile-menu-button")) {
+        closeMobileMenu();
+        return;
+      }
       const route = event.target.closest("[data-route]");
       if (route) {
         setRoute(route.dataset.route);
@@ -867,7 +904,8 @@
     $("#inventory-add-asset").addEventListener("click", () => openAssetForm());
     $("#scan-qr-button").addEventListener("click", openScanModal);
     $("#mobile-qr-button").addEventListener("click", openScanModal);
-    $("#mobile-menu-button").addEventListener("click", () => document.body.classList.toggle("menu-open"));
+    $("#mobile-menu-button").addEventListener("click", toggleMobileMenu);
+    window.addEventListener("hashchange", () => setRoute(window.location.hash.slice(1)));
     $("#dismiss-notice").addEventListener("click", () => {
       $(".prototype-notice").hidden = true;
       try { window.localStorage.setItem("satria-notice-dismissed", "true"); } catch (error) { /* penyimpanan privat dapat diblokir */ }
@@ -903,10 +941,16 @@
     $("#reset-demo-button").addEventListener("click", async () => {
       const confirmed = window.confirm("Pulihkan seluruh data lokal menjadi 7 data contoh? Data yang telah diimpor di perangkat ini akan dihapus.");
       if (!confirmed) return;
-      await SATRIA_DB.resetDemo();
-      await refreshData();
-      renderAll();
-      showToast("Data lokal dipulihkan ke data contoh.");
+      try {
+        await SATRIA_DB.resetDemo();
+        state.importPreview = null;
+        renderImportPreview();
+        await refreshData();
+        renderAll();
+        showToast("Data lokal dipulihkan ke data contoh.");
+      } catch (error) {
+        showToast(error.message || "Data contoh tidak dapat dipulihkan.", true);
+      }
     });
 
     document.addEventListener("submit", (event) => {
@@ -926,7 +970,21 @@
     });
 
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !$("#modal-layer").hidden) closeModal();
+      const modalOpen = !$("#modal-layer").hidden;
+      if (event.key === "Escape") {
+        if (modalOpen) closeModal();
+        else closeMobileMenu();
+        return;
+      }
+      if (event.key === "Tab" && modalOpen) {
+        const focusable = $$("#modal button:not([disabled]), #modal input:not([type=hidden]), #modal select, #modal textarea, #modal a[href]")
+          .filter((node) => node.offsetParent !== null);
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
     });
   }
 
@@ -936,6 +994,8 @@
       await refreshData();
       renderAll();
       bindEvents();
+      const initialRoute = window.location.hash.slice(1);
+      if (pageMeta[initialRoute]) setRoute(initialRoute);
       try {
         if (window.localStorage.getItem("satria-notice-dismissed") === "true") $(".prototype-notice").hidden = true;
       } catch (error) { /* mode privat mungkin membatasi localStorage */ }
