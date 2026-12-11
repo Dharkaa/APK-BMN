@@ -83,9 +83,21 @@
   }
 
   function makeQrToken() {
-    // Aman untuk QR versi 1-L dan tidak mengandung kode register/nilai aset.
-    const random = Math.random().toString(36).slice(2, 8).toUpperCase().replace(/[^A-Z0-9]/g, "0");
-    return `SATRIA:${random}`;
+    // Aman untuk QR versi 1-L (maks. 25 karakter) dan tidak mengandung kode register/nilai aset.
+    // Huruf/angka yang mirip (0/O, 1/I) dihindari agar mudah diketik manual.
+    const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const bytes = new Uint8Array(8);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+    else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+    return `SATRIA:${Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("")}`;
+  }
+
+  async function uniqueQrToken(preferred, ownerId) {
+    const assets = await getAll(STORES.assets);
+    const used = new Set(assets.filter((asset) => asset.id !== ownerId).map((asset) => String(asset.qrToken || "").toUpperCase()));
+    let token = String(preferred || "").trim().toUpperCase() || makeQrToken();
+    while (used.has(token)) token = makeQrToken();
+    return token;
   }
 
   async function addAudit(action, detail, assetId) {
@@ -142,12 +154,14 @@
 
   async function findAssetByQr(token) {
     const target = String(token || "").trim().toUpperCase();
+    if (!target) return null;
     const assets = await getAll(STORES.assets);
     return assets.find((asset) => String(asset.qrToken || "").toUpperCase() === target) || null;
   }
 
   async function saveAsset(source, isNew) {
     const asset = normalizeAsset(source);
+    asset.qrToken = await uniqueQrToken(asset.qrToken, asset.id);
     await put(STORES.assets, asset);
     await addAudit(isNew ? "Aset ditambahkan" : "Data aset diperbarui", `${asset.name} · ${asset.code}/${asset.register}`, asset.id);
     return asset;
@@ -173,13 +187,20 @@
     };
     const asset = await findAsset(source.assetId);
     if (!asset) throw new Error("Aset tidak ditemukan.");
-    asset.condition = item.condition;
-    asset.lastInspection = item.date;
-    asset.updatedAt = new Date().toISOString();
+    if (item.date > new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)) {
+      throw new Error("Tanggal pemeriksaan tidak boleh melebihi hari ini.");
+    }
+    // Pemeriksaan bertanggal mundur hanya masuk riwayat, tidak menimpa kondisi terbaru.
+    const updatedAsset = !asset.lastInspection || item.date >= asset.lastInspection;
+    if (updatedAsset) {
+      asset.condition = item.condition;
+      asset.lastInspection = item.date;
+      asset.updatedAt = new Date().toISOString();
+    }
     await put(STORES.inspections, item);
-    await put(STORES.assets, asset);
+    if (updatedAsset) await put(STORES.assets, asset);
     await addAudit("Kondisi aset diperiksa", `${asset.name}: ${item.condition}. ${item.recommendation || ""}`.trim(), asset.id);
-    return item;
+    return { ...item, updatedAsset };
   }
 
   async function listAudit(limit) {
@@ -191,13 +212,20 @@
 
   async function importAssets(records) {
     const existing = await listAssets();
-    const seen = new Set(existing.map((asset) => `${asset.code}|${asset.register}`.toUpperCase()));
+    const keyOf = (item) => `${String(item.code || "").trim()}|${String(item.register || "").trim()}`.toUpperCase();
+    const seen = new Set(existing.map(keyOf));
+    const tokens = new Set(existing.map((asset) => String(asset.qrToken || "").toUpperCase()));
+    // Validasi semua baris dulu agar impor tidak tersimpan setengah jalan.
+    for (const record of records) {
+      const key = keyOf(record);
+      if (seen.has(key)) throw new Error(`Duplikasi ditemukan untuk ${record.code}/${record.register}.`);
+      seen.add(key);
+    }
     const imported = [];
     for (const record of records) {
-      const key = `${record.code}|${record.register}`.toUpperCase();
-      if (seen.has(key)) throw new Error(`Duplikasi ditemukan untuk ${record.code}/${record.register}.`);
       const asset = normalizeAsset(record);
-      seen.add(key);
+      while (tokens.has(asset.qrToken.toUpperCase())) asset.qrToken = makeQrToken();
+      tokens.add(asset.qrToken.toUpperCase());
       await put(STORES.assets, asset);
       imported.push(asset);
     }

@@ -8,6 +8,10 @@
       content="SATRIA BMN — prototipe pengelolaan inventaris, QR Code, kondisi aset, dan laporan untuk Kejari Indragiri Hulu."
     />
     <title>SATRIA BMN | Kejari Indragiri Hulu</title>
+    <meta name="theme-color" content="#0f1d3d" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="css/app.css" />
   </head>
   <body>
@@ -16,10 +20,7 @@
     <div class="app-shell">
       <aside class="sidebar" aria-label="Navigasi utama">
         <div class="brand-block">
-          <div class="brand-mark" aria-hidden="true">
-            <span class="brand-mark__grid"></span>
-            <span class="brand-mark__shield">S</span>
-          </div>
+          <img class="brand-logo" src="assets/logo-256.png" alt="Logo SATRIA BMN" width="112" height="112" />
           <div>
             <p class="brand-name">SATRIA <span>BMN</span></p>
             <p class="brand-subtitle">Kejari Indragiri Hulu</p>
@@ -50,14 +51,14 @@
 
         <div class="sidebar-footer">
           <div class="internal-badge"><span aria-hidden="true"></span> Akses internal</div>
-          <p>Prototipe lokal v0.1</p>
+          <p>Prototipe lokal v0.2</p>
         </div>
       </aside>
 
       <div class="mobile-topbar">
         <button class="icon-button" id="mobile-menu-button" aria-label="Buka menu" type="button">☰</button>
-        <div class="mobile-brand">SATRIA <span>BMN</span></div>
-        <button class="icon-button" id="mobile-qr-button" aria-label="Pindai QR aset" type="button">⌁</button>
+        <div class="mobile-brand"><img src="assets/favicon-64.png" alt="" width="34" height="34" /><b>SATRIA <span>BMN</span></b></div>
+        <button class="icon-button" id="mobile-qr-button" aria-label="Pindai QR aset" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h3v3H8zM13 13h3v3h-3zM13 9h3M8 15h2"/></svg></button>
       </div>
 
       <main id="main-content" class="main-content" tabindex="-1">
@@ -68,7 +69,7 @@
           </div>
           <div class="topbar-actions">
             <button class="scan-button" id="scan-qr-button" type="button">
-              <span aria-hidden="true">⌁</span> Pindai QR
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h3v3H8zM13 13h3v3h-3zM13 9h3M8 15h2"/></svg> Pindai QR
             </button>
             <div class="profile-chip" aria-label="Sesi prototipe sebagai Operator BMN">
               <span class="profile-avatar" aria-hidden="true">OB</span>
@@ -238,9 +239,12 @@
               <label>Status<select id="report-status-filter"><option value="">Semua status</option><option value="Aktif">Aktif</option><option value="Nonaktif">Nonaktif</option></select></label>
             </div>
             <div class="report-heading-print">
-              <p>SATRIA BMN · Kejaksaan Negeri Indragiri Hulu</p>
-              <h2>Rekap Inventaris Barang Milik Negara</h2>
-              <span id="report-period-label"></span>
+              <img src="assets/logo-256.png" alt="" width="58" height="58" />
+              <div>
+                <p>SATRIA BMN · Kejaksaan Negeri Indragiri Hulu</p>
+                <h2>Rekap Inventaris Barang Milik Negara</h2>
+                <span id="report-period-label"></span>
+              </div>
             </div>
             <div class="report-stat-grid" id="report-stat-grid"></div>
             <div class="report-layout">
@@ -279,7 +283,7 @@
               <label class="file-drop" for="import-file-input">
                 <span aria-hidden="true">⇧</span>
                 <strong>Pilih berkas CSV</strong>
-                <small>Maks. sesuai kebijakan perangkat</small>
+                <small>Format .csv (pemisah koma atau titik koma)</small>
               </label>
               <input id="import-file-input" type="file" accept=".csv,text/csv" hidden />
             </article>
@@ -302,7 +306,7 @@
       <div class="modal-backdrop" data-close-modal="true"></div>
       <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <button class="modal-close" type="button" data-close-modal="true" aria-label="Tutup">×</button>
-        <div id="modal-content"></div>
+        <div class="modal-content" id="modal-content"></div>
       </section>
     </div>
 
