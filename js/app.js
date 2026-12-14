@@ -9,8 +9,15 @@
     route: "dashboard",
     importPreview: null,
     scanner: null,
-    previousFocus: null
+    previousFocus: null,
+    employees: [],
+    emulator: false,
+    setupDone: true,
+    signedIn: false,
+    idleTimer: null,
+    refreshTimer: null
   };
+  const IDLE_LIMIT_MS = 30 * 60 * 1000;
 
   const pageMeta = {
     dashboard: { title: "Dashboard aset", eyebrow: "Bidang Pembinaan" },
@@ -18,8 +25,16 @@
     monitoring: { title: "Monitoring kondisi", eyebrow: "Pemeriksaan berkala" },
     reports: { title: "Laporan inventaris", eyebrow: "Rekap dan analitik" },
     import: { title: "Impor inventaris", eyebrow: "Validasi data BMN" },
-    audit: { title: "Jejak aktivitas", eyebrow: "Akuntabilitas data" }
+    audit: { title: "Jejak aktivitas", eyebrow: "Akuntabilitas data" },
+    employees: { title: "Pegawai & akses", eyebrow: "Khusus admin" }
   };
+  const routePermission = { import: "manageAssets", audit: "viewAudit", employees: "manageEmployees" };
+
+  // Mode lokal = prototipe di browser tanpa login (semua izin). Mode cloud = Firebase + peran pegawai.
+  const isCloud = () => SATRIA_DB.mode === "cloud";
+  const can = (permission) => !isCloud() || SATRIA_DB.can(permission);
+  const canRoute = (route) => Boolean(pageMeta[route]) && (route !== "employees" || isCloud())
+    && (!routePermission[route] || can(routePermission[route]));
 
   const $ = (selector, parent) => (parent || document).querySelector(selector);
   const $$ = (selector, parent) => Array.from((parent || document).querySelectorAll(selector));
@@ -34,6 +49,18 @@
     const now = new Date();
     const pad = (value) => String(value).padStart(2, "0");
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  function holderName(asset) {
+    return asset && asset.holder && asset.holder.name ? asset.holder.name : "";
+  }
+
+  function personText(person, fallback) {
+    return person && person.name ? `${person.name} (NIP ${person.nip})` : (fallback || "-");
+  }
+
+  function activeEmployees() {
+    return state.employees.filter((employee) => employee.active);
   }
 
   function assetKey(code, register) {
@@ -128,21 +155,56 @@
   }
 
   async function refreshData() {
-    const [assets, inspections, audit] = await Promise.all([
-      SATRIA_DB.listAssets(), SATRIA_DB.listInspections(), SATRIA_DB.listAudit()
-    ]);
+    const [assets, audit] = await Promise.all([SATRIA_DB.listAssets(), SATRIA_DB.listAudit()]);
     state.assets = assets;
-    state.inspections = inspections;
     state.audit = audit;
+    state.employees = isCloud() ? SATRIA_DB.listEmployees() : [];
+  }
+
+  function applyAccess() {
+    const cloud = isCloud();
+    $$(".cloud-only").forEach((node) => { node.hidden = !cloud; });
+    $$(".local-only").forEach((node) => { node.hidden = cloud; });
+    $$("[data-permission]").forEach((node) => {
+      node.hidden = (node.classList.contains("cloud-only") && !cloud) || !can(node.dataset.permission);
+    });
+  }
+
+  function renderSession() {
+    const cloud = isCloud();
+    const session = cloud ? SATRIA_DB.session : null;
+    const name = session ? session.name : "Operator BMN";
+    const role = session ? (SATRIA_DB.roles[session.role] || session.role) : "Mode uji lokal";
+    const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.charAt(0)).join("").toUpperCase() || "?";
+    $$('[data-session="name"]').forEach((node) => { node.textContent = name; });
+    $$('[data-session="role"]').forEach((node) => { node.textContent = session ? `${role} · NIP ${session.nip}` : role; });
+    $$('[data-session="initials"]').forEach((node) => { node.textContent = initials; });
+    $("#profile-chip").setAttribute("aria-label", `Akun ${name}, ${role}. Buka pengaturan akun`);
+    $("#mode-label").textContent = cloud ? `${state.emulator ? "Emulator Firebase (uji)" : "Database Firebase · Jakarta"} · v0.4` : "Prototipe lokal v0.4";
+    $("#inventory-storage-label").textContent = cloud ? "Tersimpan di database server" : "Data tersimpan pada perangkat ini";
+    $("#notice-text").innerHTML = cloud
+      ? (state.emulator
+        ? "<strong>Mode uji emulator.</strong> Database berjalan di komputer ini hanya untuk pengujian; data akan hilang saat emulator dimatikan."
+        : "<strong>Database terpusat.</strong> Setiap penambahan, perubahan, pemeriksaan, dan serah terima barang tercatat atas nama akun Anda.")
+      : "<strong>Mode prototipe lokal.</strong> Data awal adalah contoh sintetis; impor inventaris yang telah diverifikasi sebelum digunakan untuk operasional.";
+    $("#audit-description").textContent = cloud
+      ? "Riwayat perubahan dari seluruh pegawai, tersimpan di server."
+      : "Riwayat perubahan yang terjadi pada prototipe di perangkat ini.";
+    $("#audit-note").innerHTML = cloud
+      ? '<span aria-hidden="true">i</span> Jejak aktivitas dikunci oleh aturan keamanan server: tidak dapat diubah atau dihapus, termasuk oleh admin.'
+      : '<span aria-hidden="true">i</span> Pada penerapan produksi, jejak audit wajib tersimpan di server dan tidak dapat diubah melalui antarmuka pengguna.';
   }
 
   function renderAll() {
+    applyAccess();
+    renderSession();
     fillFilterOptions();
     renderDashboard();
     renderInventory();
     renderMonitoring();
     renderReports();
     renderAudit();
+    renderEmployees();
   }
 
   function conditionBreakdown(items) {
@@ -181,9 +243,9 @@
     const issueCount = state.assets.filter((asset) => asset.condition !== "Baik").length;
     const overdueCount = state.assets.filter((asset) => inspectionState(asset).due).length;
     const withoutQr = state.assets.filter((asset) => !asset.qrToken).length;
-    $("#dashboard-date").textContent = `Pembaruan lokal · ${formatDate(today())}`;
+    $("#dashboard-date").textContent = `${isCloud() ? "Data server" : "Pembaruan lokal"} · ${formatDate(today())}`;
     $("#metric-grid").innerHTML = [
-      { icon: "▦", label: "Total aset", value: state.assets.length.toLocaleString("id-ID"), detail: "Aset tersimpan di perangkat", variant: "accent" },
+      { icon: "▦", label: "Total aset", value: state.assets.length.toLocaleString("id-ID"), detail: isCloud() ? "Aset terdaftar di database" : "Aset tersimpan di perangkat", variant: "accent" },
       { icon: "Rp", label: "Nilai perolehan", value: shortCurrency(totalValue), detail: formatCurrency(totalValue), variant: "" },
       { icon: "!", label: "Perlu tindak lanjut", value: issueCount.toLocaleString("id-ID"), detail: issueCount ? "Kondisi bukan Baik" : "Tidak ada temuan kondisi", variant: "alert" },
       { icon: "◷", label: "Pemeriksaan jatuh tempo", value: overdueCount.toLocaleString("id-ID"), detail: `Siklus pemeriksaan ${inspectionWindowDays} hari${withoutQr ? ` · ${withoutQr} tanpa QR` : ""}`, variant: "" }
@@ -234,10 +296,16 @@
     const term = $("#inventory-search").value.trim().toLocaleLowerCase("id");
     const condition = $("#inventory-condition-filter").value;
     const location = $("#inventory-location-filter").value;
+    const holder = isCloud() ? $("#inventory-holder-filter").value : "";
+    const myNip = isCloud() && SATRIA_DB.session ? SATRIA_DB.session.nip : "";
     return state.assets.filter((asset) => {
-      const haystack = [asset.name, asset.code, asset.register, asset.serialNumber, asset.location, asset.category, asset.responsible]
+      const haystack = [asset.name, asset.code, asset.register, asset.serialNumber, asset.location, asset.category, asset.responsible,
+        holderName(asset), asset.holder ? asset.holder.nip : ""]
         .join(" ").toLocaleLowerCase("id");
-      return (!term || haystack.includes(term)) && (!condition || asset.condition === condition) && (!location || asset.location === location);
+      const holderMatch = !holder
+        || (holder === "me" && asset.holder && asset.holder.nip === myNip)
+        || (holder === "none" && !asset.holder);
+      return (!term || haystack.includes(term)) && (!condition || asset.condition === condition) && (!location || asset.location === location) && holderMatch;
     });
   }
 
@@ -249,7 +317,7 @@
       return `<tr>
         <td class="cell-main">${assetCell(asset)}</td>
         <td class="code-cell" data-label="Kode / NUP">${escapeHTML(asset.code)}<span>NUP ${escapeHTML(asset.register)}</span></td>
-        <td data-label="Lokasi">${escapeHTML(asset.location)}<span class="muted-cell">${escapeHTML(asset.responsible)}</span></td>
+        <td data-label="Lokasi">${escapeHTML(asset.location)}<span class="muted-cell">${escapeHTML(isCloud() ? (holderName(asset) ? `Dipegang: ${holderName(asset)}` : "Belum ada pemegang") : asset.responsible)}</span></td>
         <td data-label="Kondisi">${conditionBadge(asset.condition)}</td>
         <td class="inspection-cell" data-label="Pemeriksaan"><strong>${formatDate(asset.lastInspection)}</strong><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
         <td class="cell-actions"><div class="table-actions">
@@ -281,7 +349,7 @@
         <td data-label="Kondisi">${conditionBadge(asset.condition)}</td>
         <td data-label="Pemeriksaan terakhir">${formatDate(asset.lastInspection)}</td>
         <td data-label="Status pemeriksaan"><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
-        <td class="cell-actions"><button class="table-action" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">Catat pemeriksaan</button></td>
+        <td class="cell-actions">${can("inspect") ? `<button class="table-action" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">Catat pemeriksaan</button>` : `<button class="table-action" data-action="detail" data-id="${escapeHTML(asset.id)}" type="button">Detail</button>`}</td>
       </tr>`;
     }).join("") : '<tr><td colspan="6"><p class="empty-state">Belum ada aset untuk dimonitor.</p></td></tr>';
   }
@@ -327,7 +395,7 @@
   }
 
   function setRoute(route) {
-    if (!pageMeta[route]) return;
+    if (!canRoute(route)) route = "dashboard";
     state.route = route;
     $$(".page-section").forEach((section) => {
       const visible = section.dataset.page === route;
@@ -415,6 +483,7 @@
         <div class="form-field"><label for="asset-value">Nilai perolehan (Rp) <span aria-hidden="true">*</span></label><input id="asset-value" name="acquiredValue" required type="number" min="0" step="1" value="${escapeHTML(asset.acquiredValue)}" /></div>
         <div class="form-field"><label for="asset-location">Lokasi <span aria-hidden="true">*</span></label><input id="asset-location" name="location" required value="${escapeHTML(asset.location)}" placeholder="Gedung / ruangan" /></div>
         <div class="form-field"><label for="asset-responsible">Penanggung jawab</label><input id="asset-responsible" name="responsible" value="${escapeHTML(asset.responsible)}" /></div>
+        ${isCloud() ? holderField(existing) : ""}
         <div class="form-field"><label for="asset-condition">Kondisi saat ini</label><select id="asset-condition" name="condition">${conditionOptions(asset.condition)}</select></div>
         <div class="form-field"><label for="asset-status">Status</label><select id="asset-status" name="status">${statusOptions(asset.status)}</select></div>
         <div class="form-field"><label for="asset-inspection">Tanggal pemeriksaan terakhir</label><input id="asset-inspection" name="lastInspection" type="date" max="${today()}" value="${escapeHTML(asset.lastInspection || "")}" /></div>
@@ -424,18 +493,45 @@
     `);
   }
 
+  function holderField(existing) {
+    if (existing) {
+      return `<div class="form-field form-field--full"><label for="asset-holder-view">Pemegang barang</label><input id="asset-holder-view" readonly value="${escapeHTML(personText(existing.holder, "Belum ada pemegang"))}" /><span class="form-hint">Pergantian pemegang dilakukan melalui tombol "Serah terima" pada detail aset agar riwayatnya tercatat.</span></div>`;
+    }
+    const options = activeEmployees().map((employee) => `<option value="${escapeHTML(employee.nip)}">${escapeHTML(employee.name)} · NIP ${escapeHTML(employee.nip)}</option>`).join("");
+    return `<div class="form-field form-field--full"><label for="asset-holder">Pemegang barang</label><select id="asset-holder" name="holderNip"><option value="">Belum ada pemegang</option>${options}</select><span class="form-hint">Pegawai yang memegang/menggunakan barang ini. Dapat diubah nanti melalui serah terima.</span></div>`;
+  }
+
   async function openAssetDetail(assetId) {
     const asset = state.assets.find((item) => item.id === assetId) || await SATRIA_DB.findAsset(assetId);
     if (!asset) {
       showToast("Aset tidak ditemukan.", true);
       return;
     }
-    const inspections = state.inspections.filter((item) => item.assetId === asset.id).slice(0, 5);
+    const cloud = isCloud();
+    const [inspectionList, handovers] = await Promise.all([
+      SATRIA_DB.listInspections(asset.id),
+      cloud ? SATRIA_DB.listHandovers(asset.id) : Promise.resolve([])
+    ]);
+    const inspections = inspectionList.slice(0, 5);
+    const id = escapeHTML(asset.id);
+    const actions = [
+      `<button class="button button--secondary button--small" data-action="qr" data-id="${id}" type="button">⌁ Lihat QR</button>`,
+      can("inspect") ? `<button class="button button--secondary button--small" data-action="inspect" data-id="${id}" type="button">◌ Catat pemeriksaan</button>` : "",
+      cloud && can("manageAssets") ? `<button class="button button--secondary button--small" data-action="handover" data-id="${id}" type="button">⇄ Serah terima</button>` : "",
+      can("manageAssets") ? `<button class="button button--secondary button--small" data-action="edit" data-id="${id}" type="button">Ubah data</button>` : "",
+      can("deleteAssets") ? `<button class="button button--danger-ghost button--small" data-action="delete" data-id="${id}" type="button">Hapus</button>` : ""
+    ].join("");
+    const cloudItems = cloud ? `
+          <div class="detail-item detail-item--holder"><span>Pemegang barang</span><strong>${escapeHTML(personText(asset.holder, "Belum ada pemegang"))}</strong></div>
+          <div class="detail-item"><span>Dipegang sejak</span><strong>${asset.holder ? formatDateTime(asset.holderSince) : "-"}</strong></div>
+          <div class="detail-item"><span>Didaftarkan oleh</span><strong>${escapeHTML(personText(asset.createdBy))}<small>${formatDateTime(asset.createdAt)}</small></strong></div>
+          <div class="detail-item"><span>Terakhir diinput / diubah oleh</span><strong>${escapeHTML(personText(asset.updatedBy))}<small>${formatDateTime(asset.updatedAt)}</small></strong></div>` : "";
+    const handoverHistory = cloud ? `<div class="detail-history"><h3>Riwayat pemegang (serah terima)</h3><ol class="activity-list">${handovers.length ? handovers.slice(0, 8).map((item) => `<li><strong>${escapeHTML(item.from ? item.from.name : "Tanpa pemegang")} → ${escapeHTML(item.to ? item.to.name : "Dikembalikan / tanpa pemegang")} · ${formatDate(item.date)}</strong><span>${escapeHTML(item.note || "Tidak ada catatan.")} · dicatat oleh ${escapeHTML(personText(item.by))}</span></li>`).join("") : '<li><strong>Belum ada serah terima.</strong><span>Gunakan tombol "Serah terima" saat barang berpindah tangan.</span></li>'}</ol></div>` : "";
     openModal(`
       <div class="asset-detail">
         <div class="detail-hero"><span class="asset-symbol" aria-hidden="true">${escapeHTML(assetInitial(asset))}</span><div><h2>${escapeHTML(asset.name)}</h2><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)} · ${escapeHTML(asset.category)}</p></div></div>
-        <div class="detail-actions"><button class="button button--secondary button--small" data-action="qr" data-id="${escapeHTML(asset.id)}" type="button">⌁ Lihat QR</button><button class="button button--secondary button--small" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">◌ Catat pemeriksaan</button><button class="button button--secondary button--small" data-action="edit" data-id="${escapeHTML(asset.id)}" type="button">Ubah data</button><button class="button button--danger-ghost button--small" data-action="delete" data-id="${escapeHTML(asset.id)}" type="button">Hapus</button></div>
-        <div class="detail-grid">
+        <div class="detail-actions">${actions}</div>
+        <div class="detail-grid">${cloudItems}
           <div class="detail-item"><span>Lokasi</span><strong>${escapeHTML(asset.location)}</strong></div>
           <div class="detail-item"><span>Penanggung jawab</span><strong>${escapeHTML(asset.responsible)}</strong></div>
           <div class="detail-item"><span>Kondisi</span><strong>${conditionBadge(asset.condition)}</strong></div>
@@ -448,6 +544,7 @@
           <div class="detail-item"><span>Pemeriksaan terakhir</span><strong>${formatDate(asset.lastInspection)}</strong></div>
         </div>
         ${asset.notes ? `<div class="detail-history"><h3>Keterangan</h3><p>${escapeHTML(asset.notes)}</p></div>` : ""}
+        ${handoverHistory}
         <div class="detail-history"><h3>Riwayat pemeriksaan</h3><ol class="activity-list">${inspections.length ? inspections.map((item) => `<li><strong>${escapeHTML(item.condition)} · ${formatDate(item.date)}</strong><span>${escapeHTML(item.note || item.recommendation || "Tidak ada catatan.")} · ${escapeHTML(item.inspector || "-")}</span></li>`).join("") : '<li><strong>Belum ada riwayat.</strong><span>Catat pemeriksaan pertama untuk aset ini.</span></li>'}</ol></div>
       </div>
     `);
@@ -462,7 +559,9 @@
         <input type="hidden" name="assetId" value="${escapeHTML(asset.id)}" />
         <div class="form-field"><label for="inspection-date">Tanggal pemeriksaan <span aria-hidden="true">*</span></label><input id="inspection-date" name="date" required type="date" max="${today()}" value="${today()}" /></div>
         <div class="form-field"><label for="inspection-condition">Kondisi hasil pemeriksaan <span aria-hidden="true">*</span></label><select id="inspection-condition" name="condition">${conditionOptions(asset.condition)}</select></div>
-        <div class="form-field form-field--full"><label for="inspection-inspector">Petugas pemeriksa</label><input id="inspection-inspector" name="inspector" value="Operator BMN (prototipe)" /></div>
+        <div class="form-field form-field--full"><label for="inspection-inspector">Petugas pemeriksa</label>${isCloud()
+          ? `<input id="inspection-inspector" readonly value="${escapeHTML(personText(SATRIA_DB.session))}" /><span class="form-hint">Tercatat otomatis sesuai akun yang sedang masuk.</span>`
+          : '<input id="inspection-inspector" name="inspector" value="Operator BMN (prototipe)" />'}</div>
         <div class="form-field form-field--full"><label for="inspection-note">Catatan pemeriksaan</label><textarea id="inspection-note" name="note" placeholder="Contoh: kondisi fisik, hasil uji fungsi, atau bukti pemeriksaan"></textarea></div>
         <div class="form-field form-field--full"><label for="inspection-recommendation">Rekomendasi / tindak lanjut</label><textarea id="inspection-recommendation" name="recommendation" placeholder="Contoh: servis ringan sebelum 30 November 2026"></textarea></div>
         <div class="form-actions"><button class="button button--secondary" type="button" data-close-modal="true">Batal</button><button class="button button--primary" type="submit">Simpan pemeriksaan</button></div>
@@ -514,15 +613,16 @@
       notes: data.get("notes"),
       qrToken: data.get("qrToken")
     };
+    if (data.has("holderNip")) payload.holderNip = data.get("holderNip");
     const key = assetKey(payload.code, payload.register);
     const duplicate = state.assets.some((asset) => asset.id !== payload.id && assetKey(asset.code, asset.register) === key);
     if (duplicate) {
-      showFormError(form, "Kombinasi kode barang dan NUP sudah ada pada inventaris lokal.");
+      showFormError(form, "Kombinasi kode barang dan NUP sudah ada pada inventaris.");
       return;
     }
     const saved = await SATRIA_DB.saveAsset(payload, !existing);
     const conditionChanged = !existing || existing.condition !== saved.condition || existing.lastInspection !== saved.lastInspection;
-    if (conditionChanged && saved.lastInspection) {
+    if (conditionChanged && saved.lastInspection && can("inspect")) {
       await SATRIA_DB.addInspection({
         assetId: saved.id,
         condition: saved.condition,
@@ -685,7 +785,7 @@
         issues.push("pemeriksaan_terakhir harus berformat TTTT-BB-HH dan tidak melebihi hari ini");
       }
       if (qrToken) {
-        if (qrToken.length > 25 || !/^[0-9A-Z $%*+\-./:]+$/.test(qrToken)) issues.push("token_qr maksimal 25 karakter huruf besar/angka");
+        if (!/^[0-9A-Z][0-9A-Z $%*+\-.:]{0,24}$/.test(qrToken)) issues.push("token_qr maksimal 25 karakter, diawali huruf/angka, tanpa garis miring");
         else if (tokens.has(qrToken)) issues.push("token_qr sudah dipakai aset lain");
       }
       const key = assetKey(code, register);
@@ -812,7 +912,7 @@
 
   function openScanModal() {
     openModal(`
-      <div class="scanner-modal"><h2>Pindai QR aset</h2><p>Arahkan kamera ke label SATRIA BMN. Detail aset hanya ditampilkan dari data lokal perangkat ini.</p>
+      <div class="scanner-modal"><h2>Pindai QR aset</h2><p>Arahkan kamera ke label SATRIA BMN. ${isCloud() ? "Detail aset hanya dapat dibuka oleh pegawai yang sudah masuk." : "Detail aset hanya ditampilkan dari data lokal perangkat ini."}</p>
       <div class="scanner-video-wrap" id="scanner-video-wrap"><div class="scanner-placeholder" id="scanner-placeholder">Menyiapkan kamera…</div><video id="scanner-video" muted playsinline hidden></video></div>
       <p class="scanner-status" id="scanner-status" aria-live="polite">Jika kamera tidak tersedia, masukkan token QR secara manual.</p>
       <form class="manual-scan" id="manual-scan-form"><label class="sr-only" for="manual-qr-token">Token QR</label><input id="manual-qr-token" name="token" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Contoh: SATRIA:BMN:001" /><button class="button button--primary" type="submit">Cari aset</button></form></div>
@@ -957,7 +1057,7 @@
     }
     const asset = await SATRIA_DB.findAssetByQr(token);
     if (!asset) {
-      scannerStatus(`Token "${token.slice(0, 40)}" tidak ditemukan di inventaris perangkat ini.`, true);
+      scannerStatus(`Token "${token.slice(0, 40)}" tidak ditemukan di inventaris${isCloud() ? "" : " perangkat ini"}.`, true);
       return false;
     }
     closeModal();
@@ -970,7 +1070,7 @@
   async function deleteAsset(assetId) {
     const asset = state.assets.find((item) => item.id === assetId);
     if (!asset) return;
-    const confirmed = window.confirm(`Hapus "${asset.name}" (${asset.code} / NUP ${asset.register}) beserta riwayat pemeriksaannya dari perangkat ini?\n\nGunakan hanya untuk data yang salah input. Aset yang tidak lagi dipakai sebaiknya diubah statusnya menjadi Nonaktif.`);
+    const confirmed = window.confirm(`Hapus "${asset.name}" (${asset.code} / NUP ${asset.register}) ${isCloud() ? "dari database? Riwayat pemeriksaan dan serah terima tetap tersimpan sebagai arsip, dan penghapusan tercatat di jejak aktivitas." : "beserta riwayat pemeriksaannya dari perangkat ini?"}\n\nGunakan hanya untuk data yang salah input. Aset yang tidak lagi dipakai sebaiknya diubah statusnya menjadi Nonaktif.`);
     if (!confirmed) return;
     await SATRIA_DB.deleteAsset(asset.id);
     closeModal();
@@ -988,6 +1088,13 @@
     if (action === "print-qr") return printQr(idValue);
     if (action === "import-confirm") return confirmImport();
     if (action === "delete") return deleteAsset(idValue);
+    if (action === "handover") return openHandoverForm(idValue);
+    if (action === "account") return openAccountModal();
+    if (action === "logout") return logout();
+    if (action === "employee-add") return openEmployeeForm();
+    if (action === "employee-edit") return openEmployeeForm(idValue);
+    if (action === "employee-reset") return resetEmployeeCode(idValue);
+    if (action === "copy-code") return copyActivationCode();
   }
 
   function bindEvents() {
@@ -1018,21 +1125,25 @@
     $("#mobile-menu-button").addEventListener("click", toggleMobileMenu);
     window.addEventListener("hashchange", () => {
       const route = window.location.hash.slice(1) || "dashboard";
-      if (!pageMeta[route]) return;
+      if (!state.signedIn || !canRoute(route)) return;
       if (!$("#modal-layer").hidden) closeModal();
       setRoute(route);
     });
     $("#dismiss-notice").addEventListener("click", () => {
       $(".prototype-notice").hidden = true;
-      try { window.localStorage.setItem("satria-notice-dismissed", "true"); } catch (error) { /* penyimpanan privat dapat diblokir */ }
+      try { window.localStorage.setItem(`satria-notice-dismissed-${SATRIA_DB.mode}`, "true"); } catch (error) { /* penyimpanan privat dapat diblokir */ }
     });
     $("#inventory-search").addEventListener("input", renderInventory);
     $("#inventory-condition-filter").addEventListener("change", renderInventory);
     $("#inventory-location-filter").addEventListener("change", renderInventory);
+    $("#inventory-holder-filter").addEventListener("change", renderInventory);
+    $("#employee-search").addEventListener("input", renderEmployees);
+    $("#add-employee-button").addEventListener("click", () => openEmployeeForm());
     $("#inventory-clear-filter").addEventListener("click", () => {
       $("#inventory-search").value = "";
       $("#inventory-condition-filter").value = "";
       $("#inventory-location-filter").value = "";
+      $("#inventory-holder-filter").value = "";
       renderInventory();
     });
     $("#report-condition-filter").addEventListener("change", renderReports);
@@ -1080,6 +1191,8 @@
         event.preventDefault();
         if (form.dataset.busy === "true") return;
         form.dataset.busy = "true";
+        const previousError = $(".form-error", form);
+        if (previousError) previousError.remove();
         const buttons = $$("button[type=submit]", form);
         buttons.forEach((button) => { button.disabled = true; });
         handler(form)
@@ -1091,6 +1204,11 @@
       };
       if (form.matches("#asset-form")) guarded(handleAssetSubmit, "Data aset tidak dapat disimpan.");
       if (form.matches("#inspection-form")) guarded(handleInspectionSubmit, "Pemeriksaan tidak dapat disimpan.");
+      if (form.matches("#handover-form")) guarded(handleHandoverSubmit, "Serah terima tidak dapat disimpan.");
+      if (form.matches("#employee-form")) guarded(handleEmployeeSubmit, "Data pegawai tidak dapat disimpan.");
+      if (form.matches("#password-form")) guarded(handlePasswordSubmit, "Password tidak dapat diganti.");
+      if (form.matches("#login-form")) guarded(handleLogin, "Tidak dapat masuk.");
+      if (form.matches("#setup-form")) guarded(handleSetup, "Setup admin gagal.");
       if (event.target.matches("#manual-scan-form")) {
         event.preventDefault();
         const token = new FormData(event.target).get("token");
@@ -1117,18 +1235,384 @@
     });
   }
 
-  async function boot() {
+  // ===================== Serah terima (pemegang barang) =====================
+  function openHandoverForm(assetId) {
+    const asset = state.assets.find((item) => item.id === assetId);
+    if (!asset) return;
+    const current = asset.holder ? asset.holder.nip : "";
+    const options = activeEmployees().filter((employee) => employee.nip !== current)
+      .map((employee) => `<option value="${escapeHTML(employee.nip)}">${escapeHTML(employee.name)} · NIP ${escapeHTML(employee.nip)}${employee.unit ? ` · ${escapeHTML(employee.unit)}` : ""}</option>`).join("");
+    openModal(`
+      <div class="modal-heading"><h2>Serah terima barang</h2><p>${escapeHTML(asset.name)} · ${escapeHTML(asset.code)} / NUP ${escapeHTML(asset.register)}</p></div>
+      <form class="inspection-form" id="handover-form">
+        <input type="hidden" name="assetId" value="${escapeHTML(asset.id)}" />
+        <div class="form-field form-field--full"><label for="handover-from">Pemegang saat ini</label><input id="handover-from" readonly value="${escapeHTML(personText(asset.holder, "Belum ada pemegang"))}" /></div>
+        <div class="form-field form-field--full"><label for="handover-to">Diserahkan kepada <span aria-hidden="true">*</span></label><select id="handover-to" name="toNip" required><option value="" disabled selected>Pilih pegawai penerima</option>${options}${asset.holder ? '<option value="__none__">Dikembalikan ke gudang / tanpa pemegang</option>' : ""}</select></div>
+        <div class="form-field"><label for="handover-date">Tanggal serah terima <span aria-hidden="true">*</span></label><input id="handover-date" name="date" required type="date" max="${today()}" value="${today()}" /></div>
+        <div class="form-field form-field--full"><label for="handover-note">Catatan / nomor berita acara</label><textarea id="handover-note" name="note" maxlength="1000" placeholder="Contoh: BAST No. 12/BMN/2026, kondisi baik dan lengkap dengan charger"></textarea><span class="form-hint">Tercatat atas nama ${escapeHTML(personText(SATRIA_DB.session))} dan tidak dapat dihapus.</span></div>
+        <div class="form-actions"><button class="button button--secondary" type="button" data-close-modal="true">Batal</button><button class="button button--primary" type="submit">Simpan serah terima</button></div>
+      </form>
+    `);
+  }
+
+  async function handleHandoverSubmit(form) {
+    const data = new FormData(form);
+    const toNip = data.get("toNip");
+    if (!toNip) throw new Error("Pilih pegawai penerima.");
+    const assetId = data.get("assetId");
+    await SATRIA_DB.transferHolder(assetId, toNip === "__none__" ? "" : toNip, data.get("date"), data.get("note"));
+    await refreshData();
+    renderAll();
+    closeModal();
+    await openAssetDetail(assetId);
+    showToast("Serah terima tercatat.");
+  }
+
+  // ===================== Pegawai & akses (admin) =====================
+  function getEmployeeFiltered() {
+    const term = $("#employee-search").value.trim().toLocaleLowerCase("id");
+    return state.employees.filter((employee) => !term || [employee.name, employee.nip, employee.position, employee.unit]
+      .join(" ").toLocaleLowerCase("id").includes(term));
+  }
+
+  function renderEmployees() {
+    if (!isCloud() || !can("manageEmployees")) {
+      $("#employee-table-body").innerHTML = "";
+      return;
+    }
+    const employees = getEmployeeFiltered();
+    const held = state.assets.reduce((groups, asset) => {
+      if (asset.holder) groups[asset.holder.nip] = (groups[asset.holder.nip] || 0) + 1;
+      return groups;
+    }, {});
+    const myUid = SATRIA_DB.session ? SATRIA_DB.session.uid : "";
+    $("#employee-result-count").textContent = `${employees.length} dari ${state.employees.length} pegawai`;
+    $("#employee-table-body").innerHTML = employees.length ? employees.map((employee) => {
+      const nip = escapeHTML(employee.nip);
+      const self = employee.uid === myUid;
+      return `<tr>
+        <td class="cell-main"><div class="asset-cell"><span class="asset-symbol" aria-hidden="true">${escapeHTML(employee.name.charAt(0).toUpperCase())}</span><div><strong>${escapeHTML(employee.name)}${self ? " (Anda)" : ""}</strong><span>NIP ${nip}</span></div></div></td>
+        <td data-label="Jabatan / unit">${escapeHTML(employee.position || "-")}<span class="muted-cell">${escapeHTML(employee.unit || "-")}</span></td>
+        <td data-label="Peran"><span class="role-badge role-badge--${escapeHTML(employee.role)}">${escapeHTML(SATRIA_DB.roles[employee.role] || employee.role)}</span></td>
+        <td data-label="Status"><span class="status-badge status-badge--${employee.active ? "baik" : "missing"}">${employee.active ? "Aktif" : "Nonaktif"}</span></td>
+        <td data-label="Barang dipegang">${held[employee.nip] || 0} aset</td>
+        <td class="cell-actions"><div class="table-actions">
+          <button class="table-action" data-action="employee-edit" data-id="${nip}" type="button">Ubah</button>
+          ${self ? "" : `<button class="table-action" data-action="employee-reset" data-id="${nip}" type="button">Kode baru</button>`}
+        </div></td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="6"><p class="empty-state">${state.employees.length ? "Tidak ada pegawai yang sesuai pencarian." : "Belum ada pegawai terdaftar."}</p></td></tr>`;
+  }
+
+  function roleOptions(selected) {
+    return Object.entries(SATRIA_DB.roles).map(([value, label]) => `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHTML(label)}</option>`).join("");
+  }
+
+  function openEmployeeForm(nip) {
+    const existing = nip ? state.employees.find((employee) => employee.nip === nip) : null;
+    if (nip && !existing) return;
+    const employee = existing || { nip: "", name: "", position: "", unit: "", role: "operator", active: true };
+    const self = existing && SATRIA_DB.session && existing.uid === SATRIA_DB.session.uid;
+    openModal(`
+      <div class="modal-heading"><h2>${existing ? "Ubah data pegawai" : "Daftarkan pegawai"}</h2><p>${existing ? `NIP ${escapeHTML(employee.nip)}` : "Gunakan NIP sesuai SK/kartu pegawai. Setelah disimpan, sistem menampilkan kode aktivasi sekali pakai untuk diberikan langsung kepada pegawai."}</p></div>
+      <form class="asset-form" id="employee-form">
+        <input type="hidden" name="mode" value="${existing ? "edit" : "create"}" />
+        <div class="form-field"><label for="employee-nip">NIP <span aria-hidden="true">*</span></label><input id="employee-nip" name="nip" required inputmode="numeric" pattern="[0-9 ]{8,24}" maxlength="24" value="${escapeHTML(employee.nip)}" ${existing ? "readonly" : ""} placeholder="18 digit tanpa spasi" /></div>
+        <div class="form-field"><label for="employee-name">Nama lengkap <span aria-hidden="true">*</span></label><input id="employee-name" name="name" required maxlength="120" value="${escapeHTML(employee.name)}" /></div>
+        <div class="form-field"><label for="employee-position">Jabatan</label><input id="employee-position" name="position" maxlength="120" value="${escapeHTML(employee.position)}" placeholder="Contoh: Pengelola BMN" /></div>
+        <div class="form-field"><label for="employee-unit">Bidang / seksi</label><input id="employee-unit" name="unit" maxlength="120" value="${escapeHTML(employee.unit)}" placeholder="Contoh: Seksi Pembinaan" /></div>
+        <div class="form-field"><label for="employee-role">Peran di SATRIA BMN</label><select id="employee-role" name="role" ${self ? "disabled" : ""}>${roleOptions(employee.role)}</select>${self ? `<input type="hidden" name="role" value="${escapeHTML(employee.role)}" />` : ""}</div>
+        ${existing ? `<div class="form-field"><label for="employee-active">Status akun</label><select id="employee-active" name="active" ${self ? "disabled" : ""}><option value="true"${employee.active ? " selected" : ""}>Aktif</option><option value="false"${employee.active ? "" : " selected"}>Nonaktif (tidak dapat login)</option></select>${self ? '<input type="hidden" name="active" value="true" />' : ""}</div>` : ""}
+        <div class="form-field form-field--full"><div class="role-help"><strong>Hak akses peran</strong><ul><li><b>Admin</b>: semua fitur, termasuk mengelola pegawai dan menghapus aset.</li><li><b>Operator BMN</b>: tambah/ubah/impor aset, serah terima, dan pemeriksaan.</li><li><b>Pemeriksa</b>: melihat aset dan mencatat pemeriksaan kondisi.</li><li><b>Pimpinan</b>: hanya melihat data, laporan, dan jejak aktivitas.</li></ul></div></div>
+        <div class="form-actions"><button class="button button--secondary" type="button" data-close-modal="true">Batal</button><button class="button button--primary" type="submit">${existing ? "Simpan perubahan" : "Daftarkan & buat kode aktivasi"}</button></div>
+      </form>
+    `);
+  }
+
+  function showActivationCode(employee, code, isReset) {
+    openModal(`
+      <div class="activation-result">
+        <div class="modal-heading"><h2>${isReset ? "Kode aktivasi baru" : "Pegawai berhasil didaftarkan"}</h2><p>${escapeHTML(employee.name)} · NIP ${escapeHTML(employee.nip)}</p></div>
+        <p class="activation-label">Kode aktivasi (hanya ditampilkan sekali)</p>
+        <div class="activation-code" id="activation-code">${escapeHTML(code)}</div>
+        <ol class="activation-steps">
+          <li>Berikan kode ini <strong>secara langsung</strong> kepada pegawai (jangan dikirim ke grup).</li>
+          <li>Pegawai membuka SATRIA BMN, masuk dengan <strong>NIP</strong> dan kode ini sebagai password.</li>
+          <li>Pegawai langsung diminta membuat password baru miliknya sendiri.</li>
+        </ol>
+        ${isReset ? '<p class="form-hint">Akun login lama pegawai ini sudah dinonaktifkan.</p>' : ""}
+        <div class="form-actions"><button class="button button--secondary" data-action="copy-code" type="button">Salin kode</button><button class="button button--primary" type="button" data-close-modal="true">Selesai</button></div>
+      </div>
+    `);
+  }
+
+  async function copyActivationCode() {
+    const node = $("#activation-code");
+    if (!node) return;
     try {
-      await SATRIA_DB.initialize();
+      await navigator.clipboard.writeText(node.textContent.trim());
+      showToast("Kode aktivasi disalin.");
+    } catch (error) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      showToast("Salin otomatis tidak tersedia. Kode sudah diseleksi, tekan Ctrl+C.");
+    }
+  }
+
+  async function handleEmployeeSubmit(form) {
+    const data = new FormData(form);
+    const record = {
+      nip: String(data.get("nip") || "").replace(/\s+/g, ""),
+      name: data.get("name"),
+      position: data.get("position"),
+      unit: data.get("unit"),
+      role: data.get("role")
+    };
+    if (data.get("mode") === "edit") {
+      await SATRIA_DB.updateEmployee(record.nip, { ...record, active: data.get("active") !== "false" });
       await refreshData();
       renderAll();
+      closeModal();
+      showToast("Data pegawai diperbarui.");
+      return;
+    }
+    const code = await SATRIA_DB.createEmployee(record);
+    await refreshData();
+    renderAll();
+    showActivationCode(record, code, false);
+  }
+
+  async function resetEmployeeCode(nip) {
+    const employee = state.employees.find((item) => item.nip === nip);
+    if (!employee) return;
+    const confirmed = window.confirm(`Terbitkan kode aktivasi baru untuk ${employee.name} (NIP ${employee.nip})?\n\nGunakan bila pegawai lupa password. Password lamanya langsung tidak berlaku.`);
+    if (!confirmed) return;
+    const code = await SATRIA_DB.resetEmployeePassword(nip);
+    await refreshData();
+    renderAll();
+    showActivationCode(employee, code, true);
+  }
+
+  // ===================== Akun & autentikasi =====================
+  function passwordFields(currentLabel) {
+    return `
+      <div class="form-field form-field--full"><label for="password-current">${currentLabel}</label><input id="password-current" name="current" type="password" required autocomplete="current-password" /></div>
+      <div class="form-field form-field--full"><label for="password-new">Password baru <span aria-hidden="true">*</span></label><input id="password-new" name="password" type="password" required minlength="8" autocomplete="new-password" /><span class="form-hint">Minimal 8 karakter. Jangan gunakan NIP atau tanggal lahir.</span></div>
+      <div class="form-field form-field--full"><label for="password-confirm">Ulangi password baru <span aria-hidden="true">*</span></label><input id="password-confirm" name="confirm" type="password" required minlength="8" autocomplete="new-password" /></div>`;
+  }
+
+  function openAccountModal() {
+    if (!isCloud()) {
+      openModal(`<div class="modal-heading"><h2>Mode prototipe lokal</h2><p>Aplikasi berjalan tanpa login karena database Firebase belum dikonfigurasi. Semua data hanya tersimpan di browser perangkat ini.</p></div>
+        <p class="account-help">Untuk mengaktifkan login pegawai dan database terpusat, ikuti <strong>PANDUAN-FIREBASE.md</strong> di repositori.</p>
+        <div class="form-actions"><button class="button button--primary" type="button" data-close-modal="true">Tutup</button></div>`);
+      return;
+    }
+    const session = SATRIA_DB.session;
+    openModal(`
+      <div class="modal-heading"><h2>Akun saya</h2><p>${escapeHTML(session.name)} · NIP ${escapeHTML(session.nip)} · ${escapeHTML(SATRIA_DB.roles[session.role] || session.role)}</p></div>
+      <form class="inspection-form" id="password-form">
+        <input type="hidden" name="forced" value="false" />
+        <div class="form-field form-field--full"><h3 class="form-section-title">Ganti password</h3></div>
+        ${passwordFields("Password saat ini")}
+        <div class="form-actions"><button class="button button--danger-ghost" type="button" data-action="logout">Keluar</button><button class="button button--primary" type="submit">Simpan password</button></div>
+      </form>
+    `);
+  }
+
+  async function handlePasswordSubmit(form) {
+    const data = new FormData(form);
+    if (data.get("password") !== data.get("confirm")) throw new Error("Konfirmasi password baru tidak sama.");
+    await SATRIA_DB.changePassword(data.get("current"), data.get("password"));
+    if (data.get("forced") === "true") {
+      await enterApp();
+      showToast("Password tersimpan. Selamat datang di SATRIA BMN.");
+      return;
+    }
+    closeModal();
+    showToast("Password berhasil diganti.");
+  }
+
+  function showAuth(view, message) {
+    state.signedIn = false;
+    document.body.classList.remove("is-signed-in");
+    const notice = message ? `<p class="auth-message" role="status">${escapeHTML(message)}</p>` : "";
+    let html = "";
+    if (view === "setup") {
+      html = `<h1>Setup admin pertama</h1>
+        <p class="auth-lead">Database masih kosong. Buat akun admin pertama dengan <strong>kode setup</strong> yang Anda tulis di aturan Firestore (lihat PANDUAN-FIREBASE.md). Langkah ini hanya dapat dilakukan sekali.</p>${notice}
+        <form class="auth-form" id="setup-form">
+          <div class="form-field"><label for="setup-code">Kode setup</label><input id="setup-code" name="code" type="password" required minlength="12" autocomplete="off" /></div>
+          <div class="form-field"><label for="setup-org">Nama satuan kerja</label><input id="setup-org" name="organization" required maxlength="120" value="${escapeHTML(SATRIA_CONFIG.organization)}" /></div>
+          <div class="form-field"><label for="setup-nip">NIP admin</label><input id="setup-nip" name="nip" required inputmode="numeric" pattern="[0-9 ]{8,24}" maxlength="24" autocomplete="username" /></div>
+          <div class="form-field"><label for="setup-name">Nama lengkap</label><input id="setup-name" name="name" required maxlength="120" /></div>
+          <div class="form-field"><label for="setup-position">Jabatan</label><input id="setup-position" name="position" maxlength="120" placeholder="Contoh: Kasubsi Pengelolaan BMN" /></div>
+          <div class="form-field"><label for="setup-unit">Bidang / seksi</label><input id="setup-unit" name="unit" maxlength="120" placeholder="Contoh: Seksi Pembinaan" /></div>
+          <div class="form-field"><label for="setup-password">Password admin</label><input id="setup-password" name="password" type="password" required minlength="8" autocomplete="new-password" /></div>
+          <div class="form-field"><label for="setup-confirm">Ulangi password</label><input id="setup-confirm" name="confirm" type="password" required minlength="8" autocomplete="new-password" /></div>
+          <button class="button button--primary auth-submit" type="submit">Buat akun admin</button>
+        </form>`;
+    } else if (view === "change-password") {
+      const session = SATRIA_DB.session;
+      html = `<h1>Buat password baru</h1>
+        <p class="auth-lead">Halo, <strong>${escapeHTML(session ? session.name : "")}</strong>. Anda masuk menggunakan kode aktivasi. Buat password pribadi sebelum melanjutkan.</p>${notice}
+        <form class="auth-form" id="password-form">
+          <input type="hidden" name="forced" value="true" />
+          ${passwordFields("Kode aktivasi")}
+          <button class="button button--primary auth-submit" type="submit">Simpan & lanjutkan</button>
+          <button class="button button--ghost auth-submit" type="button" data-action="logout">Batal & keluar</button>
+        </form>`;
+    } else if (view === "error") {
+      html = `<h1>Tidak dapat terhubung</h1><p class="auth-message auth-message--error" role="alert">${escapeHTML(message || "Server tidak dapat dihubungi.")}</p>
+        <button class="button button--primary auth-submit" type="button" onclick="location.reload()">Coba lagi</button>`;
+    } else {
+      html = `<h1>Masuk</h1>
+        <p class="auth-lead">Gunakan NIP dan password Anda. Pegawai baru: masukkan <strong>kode aktivasi</strong> dari admin sebagai password.</p>${notice}
+        <form class="auth-form" id="login-form">
+          <div class="form-field"><label for="login-nip">NIP</label><input id="login-nip" name="nip" required inputmode="numeric" autocomplete="username" pattern="[0-9 ]{8,24}" maxlength="24" placeholder="Contoh: 199001012015031001" /></div>
+          <div class="form-field"><label for="login-password">Password / kode aktivasi</label><input id="login-password" name="password" type="password" required autocomplete="current-password" /></div>
+          <button class="button button--primary auth-submit" type="submit">Masuk</button>
+        </form>
+        <p class="auth-help">Lupa password? Hubungi admin SATRIA BMN untuk mendapatkan kode aktivasi baru.</p>`;
+    }
+    $("#auth-content").innerHTML = html;
+    const field = $("#auth-content input:not([type=hidden])");
+    if (field) window.setTimeout(() => field.focus(), 0);
+  }
+
+  async function handleLogin(form) {
+    const data = new FormData(form);
+    await SATRIA_DB.signIn(data.get("nip"), data.get("password"));
+    await afterSignIn();
+  }
+
+  async function handleSetup(form) {
+    const data = new FormData(form);
+    if (data.get("password") !== data.get("confirm")) throw new Error("Konfirmasi password tidak sama.");
+    await SATRIA_DB.completeSetup({
+      code: data.get("code"),
+      organization: data.get("organization"),
+      nip: data.get("nip"),
+      name: data.get("name"),
+      position: data.get("position"),
+      unit: data.get("unit"),
+      password: data.get("password")
+    });
+    state.setupDone = true;
+    await afterSignIn();
+    showToast("Akun admin dibuat. Selanjutnya daftarkan pegawai di menu Pegawai & akses.");
+  }
+
+  async function afterSignIn() {
+    const session = SATRIA_DB.session;
+    if (!session) {
+      showAuth("login");
+      return;
+    }
+    if (session.mustChangePassword) {
+      showAuth("change-password");
+      return;
+    }
+    await enterApp();
+  }
+
+  async function enterApp() {
+    await refreshData();
+    state.signedIn = true;
+    document.body.classList.add("is-signed-in");
+    $("#auth-content").innerHTML = "";
+    renderAll();
+    const initialRoute = window.location.hash.slice(1);
+    setRoute(canRoute(initialRoute) ? initialRoute : "dashboard");
+    try {
+      if (window.localStorage.getItem(`satria-notice-dismissed-${SATRIA_DB.mode}`) === "true") $(".prototype-notice").hidden = true;
+    } catch (error) { /* mode privat mungkin membatasi localStorage */ }
+    if (isCloud()) resetIdleTimer();
+  }
+
+  function lockApp(message) {
+    window.clearTimeout(state.idleTimer);
+    window.clearTimeout(state.refreshTimer);
+    closeModal();
+    state.assets = [];
+    state.audit = [];
+    state.employees = [];
+    state.importPreview = null;
+    renderImportPreview();
+    renderAll();
+    showAuth(state.setupDone ? "login" : "setup", message);
+  }
+
+  async function logout(message) {
+    if (!isCloud()) return;
+    await SATRIA_DB.signOut();
+    lockApp(message || "Anda telah keluar.");
+  }
+
+  function resetIdleTimer() {
+    if (!state.signedIn || !isCloud()) return;
+    window.clearTimeout(state.idleTimer);
+    state.idleTimer = window.setTimeout(() => {
+      logout("Anda dikeluarkan otomatis setelah 30 menit tidak aktif.").catch(() => {});
+    }, IDLE_LIMIT_MS);
+  }
+
+  function handleBackendChange(event) {
+    if (event && event.signedOut) {
+      if (state.signedIn) lockApp("Sesi Anda berakhir. Silakan masuk kembali.");
+      return;
+    }
+    if (!state.signedIn) return;
+    // Data berubah (oleh Anda atau pegawai lain): segarkan tampilan, tanpa menutup jendela yang terbuka.
+    window.clearTimeout(state.refreshTimer);
+    state.refreshTimer = window.setTimeout(() => {
+      refreshData().then(renderAll).catch(() => {});
+    }, 300);
+  }
+
+  async function chooseBackend() {
+    const local = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    state.emulator = local && new URLSearchParams(window.location.search).get("emulator") === "1";
+    const config = state.emulator
+      ? { apiKey: "demo-api-key", projectId: "demo-satria", authDomain: "demo-satria.firebaseapp.com", appId: "demo" }
+      : window.SATRIA_FIREBASE;
+    if (!config) return;
+    const module = await import(new URL("js/cloud.js", document.baseURI).href);
+    window.SATRIA_DB = module.createCloudBackend(config, state.emulator ? { emulator: { host: window.location.hostname } } : {});
+  }
+
+  async function boot() {
+    let cloud = false;
+    try {
+      await chooseBackend();
+      cloud = isCloud();
       bindEvents();
-      const initialRoute = window.location.hash.slice(1);
-      if (pageMeta[initialRoute]) setRoute(initialRoute);
-      try {
-        if (window.localStorage.getItem("satria-notice-dismissed") === "true") $(".prototype-notice").hidden = true;
-      } catch (error) { /* mode privat mungkin membatasi localStorage */ }
+      if (cloud) {
+        ["pointerdown", "keydown", "scroll", "touchstart"].forEach((type) => {
+          document.addEventListener(type, () => {
+            if (!state.idleThrottle) {
+              state.idleThrottle = window.setTimeout(() => { state.idleThrottle = null; }, 15000);
+              resetIdleTimer();
+            }
+          }, { passive: true, capture: true });
+        });
+        SATRIA_DB.onChange(handleBackendChange);
+        const result = await SATRIA_DB.initialize();
+        state.setupDone = result.setupDone;
+        if (result.session) await afterSignIn();
+        else showAuth(result.setupDone ? "login" : "setup");
+        return;
+      }
+      await SATRIA_DB.initialize();
+      await enterApp();
     } catch (error) {
+      if (cloud) {
+        showAuth("error", error.message);
+        return;
+      }
       document.body.innerHTML = `<main style="max-width:680px;margin:60px auto;padding:24px;font-family:system-ui"><h1>SATRIA BMN tidak dapat dimulai</h1><p>${escapeHTML(error.message || "Penyimpanan lokal tidak tersedia.")}</p><p>Gunakan browser modern dan buka aplikasi melalui server lokal.</p></main>`;
     }
   }

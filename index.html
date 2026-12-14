@@ -13,9 +13,31 @@
     <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="css/app.css" />
+    <script src="js/firebase-config.js"></script>
+    <script>
+      // Mode cloud (login wajib) bila Firebase dikonfigurasi, atau ?emulator=1 di localhost untuk pengujian.
+      (function () {
+        var local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+        if (window.SATRIA_FIREBASE || (local && /[?&]emulator=1\b/.test(location.search))) document.documentElement.classList.add("cloud-mode");
+      })();
+    </script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Lewati navigasi</a>
+
+    <div class="auth-screen" id="auth-screen">
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img src="assets/logo-256.png" alt="Logo SATRIA BMN" width="84" height="84" />
+          <div>
+            <p class="brand-name">SATRIA <span>BMN</span></p>
+            <p class="auth-org">Kejaksaan Negeri Indragiri Hulu</p>
+          </div>
+        </div>
+        <div id="auth-content" aria-live="polite"><p class="auth-loading">Menghubungkan ke server…</p></div>
+      </div>
+      <p class="auth-footnote">Khusus pegawai terdaftar. Setiap aktivitas tercatat atas nama akun yang digunakan.</p>
+    </div>
 
     <div class="app-shell">
       <aside class="sidebar" aria-label="Navigasi utama">
@@ -41,17 +63,28 @@
           <button class="nav-item" data-route="reports" type="button">
             <span class="nav-icon" aria-hidden="true">▤</span><span>Laporan</span>
           </button>
-          <button class="nav-item" data-route="import" type="button">
+          <button class="nav-item" data-route="import" data-permission="manageAssets" type="button">
             <span class="nav-icon" aria-hidden="true">⇧</span><span>Impor data</span>
           </button>
-          <button class="nav-item" data-route="audit" type="button">
+          <button class="nav-item" data-route="audit" data-permission="viewAudit" type="button">
             <span class="nav-icon" aria-hidden="true">◷</span><span>Jejak aktivitas</span>
+          </button>
+          <button class="nav-item cloud-only" data-route="employees" data-permission="manageEmployees" type="button" hidden>
+            <span class="nav-icon" aria-hidden="true">☷</span><span>Pegawai &amp; akses</span>
           </button>
         </nav>
 
         <div class="sidebar-footer">
+          <div class="sidebar-account cloud-only" hidden>
+            <span class="profile-avatar" data-session="initials" aria-hidden="true">--</span>
+            <div><strong data-session="name">-</strong><span data-session="role">-</span></div>
+          </div>
+          <div class="sidebar-account-actions cloud-only" hidden>
+            <button class="sidebar-link" data-action="account" type="button">Akun saya</button>
+            <button class="sidebar-link" data-action="logout" type="button">Keluar</button>
+          </div>
           <div class="internal-badge"><span aria-hidden="true"></span> Akses internal</div>
-          <p>Prototipe lokal v0.3</p>
+          <p id="mode-label">Prototipe lokal v0.4</p>
         </div>
       </aside>
 
@@ -71,19 +104,19 @@
             <button class="scan-button" id="scan-qr-button" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h3v3H8zM13 13h3v3h-3zM13 9h3M8 15h2"/></svg> Pindai QR
             </button>
-            <div class="profile-chip" aria-label="Sesi prototipe sebagai Operator BMN">
-              <span class="profile-avatar" aria-hidden="true">OB</span>
-              <div>
-                <strong>Operator BMN</strong>
-                <span>Mode uji lokal</span>
-              </div>
-            </div>
+            <button class="profile-chip" id="profile-chip" data-action="account" type="button" aria-label="Akun: Operator BMN, mode uji lokal">
+              <span class="profile-avatar" data-session="initials" aria-hidden="true">OB</span>
+              <span class="profile-copy">
+                <strong data-session="name">Operator BMN</strong>
+                <span data-session="role">Mode uji lokal</span>
+              </span>
+            </button>
           </div>
         </header>
 
         <div class="prototype-notice" role="status">
           <span aria-hidden="true">i</span>
-          <p><strong>Mode prototipe lokal.</strong> Data awal adalah contoh sintetis; impor inventaris yang telah diverifikasi sebelum digunakan untuk operasional.</p>
+          <p id="notice-text"><strong>Mode prototipe lokal.</strong> Data awal adalah contoh sintetis; impor inventaris yang telah diverifikasi sebelum digunakan untuk operasional.</p>
           <button id="dismiss-notice" type="button" aria-label="Tutup pemberitahuan">×</button>
         </div>
 
@@ -93,7 +126,7 @@
               <h2>Ringkasan inventaris</h2>
               <p id="dashboard-date">Memuat data lokal…</p>
             </div>
-            <button class="button button--primary" id="dashboard-add-asset" type="button">+ Tambah aset</button>
+            <button class="button button--primary" id="dashboard-add-asset" data-permission="manageAssets" type="button">+ Tambah aset</button>
           </div>
 
           <div class="metric-grid" id="metric-grid" aria-live="polite"></div>
@@ -137,7 +170,7 @@
                   <p class="section-kicker">Aktivitas terkini</p>
                   <h2>Jejak perubahan</h2>
                 </div>
-                <button class="text-button" data-route="audit" type="button">Semua aktivitas →</button>
+                <button class="text-button" data-route="audit" data-permission="viewAudit" type="button">Semua aktivitas →</button>
               </div>
               <ol id="activity-list" class="activity-list"></ol>
             </article>
@@ -152,7 +185,7 @@
             </div>
             <div class="page-actions">
               <button class="button button--secondary" id="export-inventory-button" type="button">⇩ Ekspor CSV</button>
-              <button class="button button--primary" id="inventory-add-asset" type="button">+ Tambah aset</button>
+              <button class="button button--primary" id="inventory-add-asset" data-permission="manageAssets" type="button">+ Tambah aset</button>
             </div>
           </div>
 
@@ -174,10 +207,18 @@
                 <option value="">Semua lokasi</option>
               </select>
             </label>
+            <label class="cloud-only" hidden>
+              <span class="sr-only">Filter pemegang</span>
+              <select id="inventory-holder-filter">
+                <option value="">Semua pemegang</option>
+                <option value="me">Barang yang saya pegang</option>
+                <option value="none">Belum ada pemegang</option>
+              </select>
+            </label>
             <button class="button button--ghost" id="inventory-clear-filter" type="button">Reset</button>
           </div>
 
-          <div class="table-meta"><span id="inventory-result-count">0 aset</span><span>Data tersimpan pada perangkat ini</span></div>
+          <div class="table-meta"><span id="inventory-result-count">0 aset</span><span id="inventory-storage-label">Data tersimpan pada perangkat ini</span></div>
           <div class="table-wrap table-wrap--cards">
             <table class="data-table" id="inventory-table">
               <thead>
@@ -293,11 +334,44 @@
 
         <section class="page-section" id="audit-page" data-page="audit" hidden>
           <div class="page-heading page-heading--actions">
-            <div><h2>Jejak aktivitas</h2><p>Riwayat perubahan yang terjadi pada prototipe di perangkat ini.</p></div>
-            <button class="button button--ghost" id="reset-demo-button" type="button">Pulihkan data contoh</button>
+            <div><h2>Jejak aktivitas</h2><p id="audit-description">Riwayat perubahan yang terjadi pada prototipe di perangkat ini.</p></div>
+            <button class="button button--ghost local-only" id="reset-demo-button" type="button">Pulihkan data contoh</button>
           </div>
-          <div class="audit-note"><span aria-hidden="true">i</span> Pada penerapan produksi, jejak audit wajib tersimpan di server dan tidak dapat diubah melalui antarmuka pengguna.</div>
+          <div class="audit-note" id="audit-note"><span aria-hidden="true">i</span> Pada penerapan produksi, jejak audit wajib tersimpan di server dan tidak dapat diubah melalui antarmuka pengguna.</div>
           <ol id="audit-list" class="audit-list"></ol>
+        </section>
+
+        <section class="page-section" id="employees-page" data-page="employees" hidden>
+          <div class="page-heading page-heading--actions">
+            <div>
+              <h2>Pegawai &amp; akses</h2>
+              <p>Daftarkan pegawai Kejari berdasarkan NIP. Pegawai mengaktifkan akun dengan kode aktivasi sekali pakai lalu membuat password sendiri.</p>
+            </div>
+            <button class="button button--primary" id="add-employee-button" type="button">+ Daftarkan pegawai</button>
+          </div>
+          <div class="filter-bar" aria-label="Filter pegawai">
+            <label class="search-control">
+              <span class="sr-only">Cari pegawai</span>
+              <span aria-hidden="true">⌕</span>
+              <input id="employee-search" type="search" placeholder="Cari nama, NIP, jabatan, atau unit" autocomplete="off" />
+            </label>
+          </div>
+          <div class="table-meta"><span id="employee-result-count">0 pegawai</span><span>Hanya admin yang dapat melihat halaman ini</span></div>
+          <div class="table-wrap table-wrap--cards">
+            <table class="data-table" id="employee-table">
+              <thead>
+                <tr>
+                  <th>Pegawai</th>
+                  <th>Jabatan / unit</th>
+                  <th>Peran</th>
+                  <th>Status</th>
+                  <th>Barang dipegang</th>
+                  <th><span class="sr-only">Aksi</span></th>
+                </tr>
+              </thead>
+              <tbody id="employee-table-body"></tbody>
+            </table>
+          </div>
         </section>
       </main>
     </div>

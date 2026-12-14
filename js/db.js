@@ -276,6 +276,7 @@
   }
 
   window.SATRIA_DB = {
+    mode: "local",
     initialize,
     listAssets,
     findAsset,
