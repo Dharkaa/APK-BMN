@@ -51,7 +51,7 @@
 
         <div class="sidebar-footer">
           <div class="internal-badge"><span aria-hidden="true"></span> Akses internal</div>
-          <p>Prototipe lokal v0.2</p>
+          <p>Prototipe lokal v0.3</p>
         </div>
       </aside>
 
@@ -178,7 +178,7 @@
           </div>
 
           <div class="table-meta"><span id="inventory-result-count">0 aset</span><span>Data tersimpan pada perangkat ini</span></div>
-          <div class="table-wrap">
+          <div class="table-wrap table-wrap--cards">
             <table class="data-table" id="inventory-table">
               <thead>
                 <tr>
@@ -204,7 +204,7 @@
             <button class="button button--secondary" id="monitoring-export-button" type="button">⇩ Ekspor rekap</button>
           </div>
           <div class="monitoring-summary" id="monitoring-summary" aria-live="polite"></div>
-          <div class="table-wrap">
+          <div class="table-wrap table-wrap--cards">
             <table class="data-table" id="monitoring-table">
               <thead>
                 <tr>
@@ -304,7 +304,7 @@
 
     <div class="modal-layer" id="modal-layer" hidden>
       <div class="modal-backdrop" data-close-modal="true"></div>
-      <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <section class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Jendela dialog" tabindex="-1">
         <button class="modal-close" type="button" data-close-modal="true" aria-label="Tutup">×</button>
         <div class="modal-content" id="modal-content"></div>
       </section>

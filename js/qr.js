@@ -213,7 +213,7 @@
       });
     });
     const accessibleLabel = escapeXml(label || `QR Code ${text}`);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 23 23" role="img" aria-label="${accessibleLabel}" shape-rendering="crispEdges"><rect x="-1" y="-1" width="23" height="23" fill="#ffffff"/><path fill="#101010" d="${darkModules.join("")}"/></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 23 23" width="512" height="512" role="img" aria-label="${accessibleLabel}" shape-rendering="crispEdges"><rect x="-1" y="-1" width="23" height="23" fill="#ffffff"/><path fill="#101010" d="${darkModules.join("")}"/></svg>`;
   }
 
   window.SATRIA_QR = { build, toSvg };
