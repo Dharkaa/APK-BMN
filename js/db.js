@@ -76,7 +76,7 @@
       status: SATRIA_CONFIG.statuses.includes(source.status) ? source.status : "Aktif",
       lastInspection: source.lastInspection || "",
       notes: String(source.notes || "").trim(),
-      qrToken: String(source.qrToken || "").trim() || makeQrToken(),
+      qrToken: String(source.qrToken || "").trim().toUpperCase() || makeQrToken(),
       verifiedAt: source.verifiedAt || now,
       updatedAt: now
     };
@@ -139,8 +139,12 @@
 
   async function initialize() {
     database = await open();
-    const assets = await getAll(STORES.assets);
-    if (assets.length === 0) await seedDefault();
+    const seeded = await getOne(STORES.settings, "seeded");
+    if (!seeded) {
+      const assets = await getAll(STORES.assets);
+      if (assets.length === 0) await seedDefault();
+      else await put(STORES.settings, { key: "seeded", value: true });
+    }
   }
 
   async function listAssets() {
@@ -171,7 +175,7 @@
     const items = await getAll(STORES.inspections);
     return items
       .filter((item) => !assetId || item.assetId === assetId)
-      .sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt));
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
   }
 
   async function addInspection(source) {
@@ -227,10 +231,37 @@
       while (tokens.has(asset.qrToken.toUpperCase())) asset.qrToken = makeQrToken();
       tokens.add(asset.qrToken.toUpperCase());
       await put(STORES.assets, asset);
+      if (asset.lastInspection) {
+        await put(STORES.inspections, {
+          id: id("inspection"),
+          assetId: asset.id,
+          condition: asset.condition,
+          date: asset.lastInspection,
+          inspector: "Data impor CSV",
+          note: "Tanggal pemeriksaan terakhir dari berkas impor.",
+          recommendation: "",
+          createdAt: new Date().toISOString()
+        });
+      }
       imported.push(asset);
     }
     await addAudit("Impor inventaris", `${imported.length} aset baru berhasil ditambahkan dari berkas CSV.`);
     return imported;
+  }
+
+  async function deleteAsset(assetId) {
+    const asset = await findAsset(assetId);
+    if (!asset) throw new Error("Aset tidak ditemukan.");
+    const inspections = (await getAll(STORES.inspections)).filter((item) => item.assetId === assetId);
+    const transaction = database.transaction([STORES.assets, STORES.inspections], "readwrite");
+    transaction.objectStore(STORES.assets).delete(assetId);
+    inspections.forEach((item) => transaction.objectStore(STORES.inspections).delete(item.id));
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Aset tidak dapat dihapus."));
+      transaction.onabort = () => reject(transaction.error || new Error("Penghapusan aset dibatalkan."));
+    });
+    await addAudit("Aset dihapus", `${asset.name} · ${asset.code}/${asset.register} beserta ${inspections.length} riwayat pemeriksaan.`, asset.id);
   }
 
   async function resetDemo() {
@@ -254,6 +285,7 @@
     addInspection,
     listAudit,
     importAssets,
+    deleteAsset,
     resetDemo,
     makeQrToken
   };

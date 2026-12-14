@@ -4,7 +4,11 @@
 
 > Status: purwarupa lokal. Data awal di aplikasi adalah **data sintetis**, bukan data inventaris Kejari Inhu.
 
-## Menjalankan aplikasi
+## Versi online
+
+Aplikasi dapat dibuka langsung di **https://dharkaa.github.io/APK-BMN/** (GitHub Pages, HTTPS sehingga kamera HP dapat dipakai untuk memindai QR). Data tetap tersimpan di browser masing-masing perangkat.
+
+## Menjalankan aplikasi secara lokal
 
 1. Buka PowerShell di folder ini.
 2. Jalankan `node server.js`.
@@ -26,10 +30,11 @@ Server hanya mendengarkan koneksi lokal perangkat. Data yang dimasukkan tersimpa
 - Tambah/ubah/cari/filter inventaris.
 - Penyimpanan inventaris lokal melalui IndexedDB.
 - Penerbitan QR Code offline untuk token internal non-sensitif.
-- Pemindaian QR lewat kamera bila browser mendukung `BarcodeDetector`, serta pencarian token manual sebagai fallback.
+- Pemindaian QR lewat kamera: memakai `BarcodeDetector` bila tersedia, dan pustaka jsQR (dimuat saat dibutuhkan) untuk iPhone/iPad, Firefox, dan Chrome Windows; pencarian token manual tetap tersedia.
 - Pencatatan pemeriksaan kondisi dan riwayatnya.
-- Impor CSV dengan pratinjau, validasi, serta pencegahan duplikasi.
-- Ekspor CSV inventaris, monitoring, dan laporan; cetak laporan ke PDF melalui browser.
+- Impor CSV dengan pratinjau, validasi, serta pencegahan duplikasi. Kolom opsional `pemeriksaan_terakhir` (TTTT-BB-HH) dan `token_qr` menjaga label QR lama tetap berlaku saat data dipindahkan antarperangkat.
+- Hapus aset yang salah input (beserta riwayat pemeriksaannya, tercatat di jejak aktivitas).
+- Ekspor CSV inventaris, monitoring, dan laporan (aman dari formula injection Excel); hasil ekspor inventaris dapat diimpor ulang sebagai cadangan. Cetak laporan ke PDF melalui browser.
 - Jejak aktivitas lokal untuk memperagakan audit trail.
 
 ## Batasan prototipe yang penting
@@ -37,9 +42,14 @@ Server hanya mendengarkan koneksi lokal perangkat. Data yang dimasukkan tersimpa
 - Ini belum merupakan sistem produksi dan **bukan pengganti aplikasi BMN resmi**.
 - Akses internal yang terlihat di antarmuka adalah simulasi; belum ada login, RBAC server, enkripsi server, atau sinkronisasi antarperangkat.
 - Data hanya berada pada browser/perangkat yang digunakan. Jangan memasukkan data sensitif atau inventaris aktual sebelum lingkungan internal dan prosedur cadangan tersedia.
-- Kamera dan pembacaan QR bergantung pada dukungan browser serta izin perangkat.
+- Kamera memerlukan HTTPS (atau localhost) serta izin perangkat.
+- Belum ada pencadangan otomatis: ekspor CSV inventaris secara berkala sebagai cadangan.
 
 Rencana penerapan produksi, skema data, keamanan, dan langkah replikasi tersedia pada [RANCANGAN-TEKNIS.md](RANCANGAN-TEKNIS.md). Konsep inovasi dan indikator keberhasilan tersedia pada [KONSEP-INOVASI.md](KONSEP-INOVASI.md).
+
+## Pustaka pihak ketiga
+
+- `js/vendor/jsQR.min.js` — jsQR v1.4.0 (Apache-2.0), lisensi di `js/vendor/LICENSE-jsQR.txt`.
 
 ## Logo & aset visual
 

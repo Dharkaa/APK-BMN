@@ -186,7 +186,7 @@
       { icon: "▦", label: "Total aset", value: state.assets.length.toLocaleString("id-ID"), detail: "Aset tersimpan di perangkat", variant: "accent" },
       { icon: "Rp", label: "Nilai perolehan", value: shortCurrency(totalValue), detail: formatCurrency(totalValue), variant: "" },
       { icon: "!", label: "Perlu tindak lanjut", value: issueCount.toLocaleString("id-ID"), detail: issueCount ? "Kondisi bukan Baik" : "Tidak ada temuan kondisi", variant: "alert" },
-      { icon: "◷", label: "Pemeriksaan jatuh tempo", value: overdueCount.toLocaleString("id-ID"), detail: withoutQr ? `${withoutQr} aset belum berlabel QR` : "Seluruh aset punya token QR", variant: "" }
+      { icon: "◷", label: "Pemeriksaan jatuh tempo", value: overdueCount.toLocaleString("id-ID"), detail: `Siklus pemeriksaan ${inspectionWindowDays} hari${withoutQr ? ` · ${withoutQr} tanpa QR` : ""}`, variant: "" }
     ].map((metric) => `<article class="metric-card ${metric.variant ? `metric-card--${metric.variant}` : ""}">
       <span class="metric-card__icon" aria-hidden="true">${metric.icon}</span>
       <p class="metric-card__label">${metric.label}</p>
@@ -247,17 +247,17 @@
     $("#inventory-table-body").innerHTML = assets.length ? assets.map((asset) => {
       const inspection = inspectionState(asset);
       return `<tr>
-        <td>${assetCell(asset)}</td>
-        <td class="code-cell">${escapeHTML(asset.code)}<span>NUP ${escapeHTML(asset.register)}</span></td>
-        <td>${escapeHTML(asset.location)}<span class="muted-cell">${escapeHTML(asset.responsible)}</span></td>
-        <td>${conditionBadge(asset.condition)}</td>
-        <td class="inspection-cell"><strong>${formatDate(asset.lastInspection)}</strong><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
-        <td><div class="table-actions">
+        <td class="cell-main">${assetCell(asset)}</td>
+        <td class="code-cell" data-label="Kode / NUP">${escapeHTML(asset.code)}<span>NUP ${escapeHTML(asset.register)}</span></td>
+        <td data-label="Lokasi">${escapeHTML(asset.location)}<span class="muted-cell">${escapeHTML(asset.responsible)}</span></td>
+        <td data-label="Kondisi">${conditionBadge(asset.condition)}</td>
+        <td class="inspection-cell" data-label="Pemeriksaan"><strong>${formatDate(asset.lastInspection)}</strong><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
+        <td class="cell-actions"><div class="table-actions">
           <button class="table-action" data-action="qr" data-id="${escapeHTML(asset.id)}" type="button">QR</button>
           <button class="table-action" data-action="detail" data-id="${escapeHTML(asset.id)}" type="button">Detail</button>
         </div></td>
       </tr>`;
-    }).join("") : '<tr><td colspan="6"><p class="empty-state">Tidak ada aset yang sesuai dengan filter.</p></td></tr>';
+    }).join("") : `<tr><td colspan="6"><p class="empty-state">${state.assets.length ? "Tidak ada aset yang sesuai dengan filter." : "Belum ada aset. Tambahkan aset baru atau impor dari CSV."}</p></td></tr>`;
   }
 
   function renderMonitoring() {
@@ -276,12 +276,12 @@
     $("#monitoring-table-body").innerHTML = assets.length ? assets.map((asset) => {
       const inspection = inspectionState(asset);
       return `<tr>
-        <td>${assetCell(asset)}</td>
-        <td>${escapeHTML(asset.location)}</td>
-        <td>${conditionBadge(asset.condition)}</td>
-        <td>${formatDate(asset.lastInspection)}</td>
-        <td><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
-        <td><button class="table-action" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">Catat pemeriksaan</button></td>
+        <td class="cell-main">${assetCell(asset)}</td>
+        <td data-label="Lokasi">${escapeHTML(asset.location)}</td>
+        <td data-label="Kondisi">${conditionBadge(asset.condition)}</td>
+        <td data-label="Pemeriksaan terakhir">${formatDate(asset.lastInspection)}</td>
+        <td data-label="Status pemeriksaan"><span class="status-badge status-badge--${inspection.className}">${escapeHTML(inspection.label)}</span></td>
+        <td class="cell-actions"><button class="table-action" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">Catat pemeriksaan</button></td>
       </tr>`;
     }).join("") : '<tr><td colspan="6"><p class="empty-state">Belum ada aset untuk dimonitor.</p></td></tr>';
   }
@@ -334,7 +334,12 @@
       section.hidden = !visible;
       section.classList.toggle("is-visible", visible);
     });
-    $$(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.route === route));
+    $$(".nav-item").forEach((item) => {
+      const active = item.dataset.route === route;
+      item.classList.toggle("is-active", active);
+      if (active) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    });
     $("#page-title").textContent = pageMeta[route].title;
     $("#page-eyebrow").textContent = pageMeta[route].eyebrow;
     document.title = `${pageMeta[route].title} | SATRIA BMN`;
@@ -365,8 +370,10 @@
     $("#modal-layer").hidden = false;
     document.body.style.overflow = "hidden";
     window.setTimeout(() => {
-      const first = $("#modal-content input, #modal-content select, #modal-content textarea, #modal-content button");
-      if (first) first.focus();
+      const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+      const field = touch ? null : $("#modal-content input:not([type=hidden]), #modal-content select, #modal-content textarea");
+      const target = field || $("#modal-content button") || $("#modal");
+      target.focus({ preventScroll: touch });
     }, 0);
   }
 
@@ -427,7 +434,7 @@
     openModal(`
       <div class="asset-detail">
         <div class="detail-hero"><span class="asset-symbol" aria-hidden="true">${escapeHTML(assetInitial(asset))}</span><div><h2>${escapeHTML(asset.name)}</h2><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)} · ${escapeHTML(asset.category)}</p></div></div>
-        <div class="detail-actions"><button class="button button--secondary button--small" data-action="qr" data-id="${escapeHTML(asset.id)}" type="button">⌁ Lihat QR</button><button class="button button--secondary button--small" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">◌ Catat pemeriksaan</button><button class="button button--secondary button--small" data-action="edit" data-id="${escapeHTML(asset.id)}" type="button">Ubah data</button></div>
+        <div class="detail-actions"><button class="button button--secondary button--small" data-action="qr" data-id="${escapeHTML(asset.id)}" type="button">⌁ Lihat QR</button><button class="button button--secondary button--small" data-action="inspect" data-id="${escapeHTML(asset.id)}" type="button">◌ Catat pemeriksaan</button><button class="button button--secondary button--small" data-action="edit" data-id="${escapeHTML(asset.id)}" type="button">Ubah data</button><button class="button button--danger-ghost button--small" data-action="delete" data-id="${escapeHTML(asset.id)}" type="button">Hapus</button></div>
         <div class="detail-grid">
           <div class="detail-item"><span>Lokasi</span><strong>${escapeHTML(asset.location)}</strong></div>
           <div class="detail-item"><span>Penanggung jawab</span><strong>${escapeHTML(asset.responsible)}</strong></div>
@@ -573,7 +580,9 @@
   }
 
   function csvEscape(value) {
-    const text = String(value == null ? "" : value);
+    let text = String(value == null ? "" : value);
+    // Cegah "formula injection": sel diawali = + @ atau -teks dijalankan sebagai rumus oleh Excel.
+    if (/^[=+@\t\r]/.test(text) || /^-[^\d.,\s]/.test(text)) text = `'${text}`;
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   }
 
@@ -581,7 +590,8 @@
     const headers = SATRIA_CONFIG.csvHeaders;
     const rows = assets.map((asset) => [
       asset.code, asset.register, asset.name, asset.category, asset.brand, asset.serialNumber, asset.acquisitionYear,
-      asset.acquiredValue, asset.location, asset.responsible, asset.condition, asset.status, asset.notes
+      asset.acquiredValue, asset.location, asset.responsible, asset.condition, asset.status, asset.notes,
+      asset.lastInspection || "", asset.qrToken || ""
     ]);
     return `\ufeff${[headers, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n")}`;
   }
@@ -652,6 +662,7 @@
     const valid = [];
     const keys = new Set(state.assets.map((asset) => assetKey(asset.code, asset.register)));
     const inFile = new Set();
+    const tokens = new Set(state.assets.map((asset) => String(asset.qrToken || "").toUpperCase()));
     rows.slice(1).forEach((row, offset) => {
       const line = offset + 2;
       const code = value(row, "kode_barang");
@@ -663,11 +674,20 @@
       const amountText = value(row, "nilai_perolehan");
       // Nilai rupiah: buang pemisah ribuan & desimal ",00" ala Excel Indonesia.
       const amount = amountText ? Number(amountText.replace(/,\d{1,2}$/, "").replace(/[^0-9-]/g, "")) : NaN;
+      const lastInspection = value(row, "pemeriksaan_terakhir");
+      const qrToken = value(row, "token_qr").toUpperCase();
       const issues = [];
       if (!code || !register || !name || !location) issues.push("kode barang, NUP, nama barang, dan lokasi wajib diisi");
       if (!condition) issues.push("kondisi harus Baik, Rusak Ringan, Rusak Berat, atau Tidak Ditemukan");
       if (!Number.isInteger(year) || year < 1900 || year > new Date().getFullYear()) issues.push("tahun perolehan tidak valid");
       if (!Number.isFinite(amount) || amount < 0) issues.push("nilai perolehan tidak valid");
+      if (lastInspection && (!/^\d{4}-\d{2}-\d{2}$/.test(lastInspection) || !localDate(lastInspection) || lastInspection > today())) {
+        issues.push("pemeriksaan_terakhir harus berformat TTTT-BB-HH dan tidak melebihi hari ini");
+      }
+      if (qrToken) {
+        if (qrToken.length > 25 || !/^[0-9A-Z $%*+\-./:]+$/.test(qrToken)) issues.push("token_qr maksimal 25 karakter huruf besar/angka");
+        else if (tokens.has(qrToken)) issues.push("token_qr sudah dipakai aset lain");
+      }
       const key = assetKey(code, register);
       if (keys.has(key) || inFile.has(key)) issues.push("kombinasi kode barang dan NUP duplikat");
       if (issues.length) {
@@ -675,6 +695,7 @@
         return;
       }
       inFile.add(key);
+      if (qrToken) tokens.add(qrToken);
       valid.push({
         code,
         register,
@@ -689,7 +710,8 @@
         condition,
         status: statuses.find((item) => item.toLocaleLowerCase("id") === value(row, "status").toLocaleLowerCase("id")) || "Aktif",
         notes: value(row, "keterangan"),
-        lastInspection: ""
+        lastInspection,
+        qrToken
       });
     });
     return { valid, errors, total: Math.max(0, rows.length - 1) };
@@ -725,11 +747,18 @@
   }
 
   async function confirmImport() {
-    if (!state.importPreview || !state.importPreview.valid.length) return;
+    if (state.importing || !state.importPreview || !state.importPreview.valid.length) return;
     const count = state.importPreview.valid.length;
-    await SATRIA_DB.importAssets(state.importPreview.valid);
+    state.importing = true;
+    const button = $('[data-action="import-confirm"]');
+    if (button) button.disabled = true;
+    try {
+      await SATRIA_DB.importAssets(state.importPreview.valid);
+    } finally {
+      state.importing = false;
+      if (button) button.disabled = false;
+    }
     state.importPreview = null;
-    $("#import-file-input").value = "";
     renderImportPreview();
     await refreshData();
     renderAll();
@@ -739,7 +768,7 @@
 
   function downloadTemplate() {
     const sample = [
-      "3.10.01.01.001", "0001", "Contoh nama barang", "Peralatan TI", "Contoh merek/model", "SERIAL-CONTOH", "2024", "15000000", "Contoh ruangan", "Contoh penanggung jawab", "Baik", "Aktif", "Hapus baris contoh ini sebelum impor data aktual"
+      "3.10.01.01.001", "0001", "Contoh nama barang", "Peralatan TI", "Contoh merek/model", "SERIAL-CONTOH", "2024", "15000000", "Contoh ruangan", "Contoh penanggung jawab", "Baik", "Aktif", "Hapus baris contoh ini sebelum impor data aktual", "", ""
     ];
     const csv = `\ufeff${[SATRIA_CONFIG.csvHeaders, sample].map((row) => row.map(csvEscape).join(",")).join("\r\n")}`;
     downloadText("template-impor-satria-bmn.csv", csv, "text/csv;charset=utf-8");
@@ -768,7 +797,7 @@
       return;
     }
     const logoUrl = new URL("assets/logo-256.png", window.location.href).href;
-    popup.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Label QR SATRIA BMN</title><style>body{font-family:Arial,sans-serif;margin:0;padding:24px;color:#17211d}.label{width:300px;border:1px solid #17211d;padding:16px;text-align:center}.brand{display:flex;align-items:center;justify-content:center;gap:8px;color:#0f1d3d;font-weight:800;letter-spacing:.08em}.brand img{width:40px;height:40px}.brand span{color:#b8871f}.label h1{font-size:16px;margin:7px 0}.label p{font-size:11px;margin:4px 0;color:#415348}.qr{width:210px;height:210px;margin:14px auto}.token{font-family:monospace;font-size:10px}@media print{body{padding:0}.label{border:0}}</style></head><body><div class="label"><div class="brand"><img src="${escapeHTML(logoUrl)}" alt=""><b>SATRIA <span>BMN</span></b></div><h1>${escapeHTML(asset.name)}</h1><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)}</p><div class="qr">${svg}</div><p class="token">${escapeHTML(asset.qrToken)}</p><p>Keperluan internal · ${escapeHTML(SATRIA_CONFIG.organization)}</p></div><script>window.onload=function(){window.focus();window.print();};<\/script></body></html>`);
+    popup.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Label QR SATRIA BMN</title><style>body{font-family:Arial,sans-serif;margin:0;padding:24px;color:#17211d}.label{width:300px;border:1px solid #17211d;padding:16px;text-align:center}.brand{display:flex;align-items:center;justify-content:center;gap:8px;color:#0f1d3d;font-weight:800;letter-spacing:.08em}.brand img{width:40px;height:40px}.brand span{color:#b8871f}.label h1{font-size:16px;margin:7px 0}.label p{font-size:11px;margin:4px 0;color:#415348}.qr{width:210px;height:210px;margin:14px auto}.qr svg{display:block;width:100%;height:100%}.token{font-family:monospace;font-size:10px}@media print{body{padding:0}.label{border:0}}</style></head><body><div class="label"><div class="brand"><img src="${escapeHTML(logoUrl)}" alt=""><b>SATRIA <span>BMN</span></b></div><h1>${escapeHTML(asset.name)}</h1><p>${escapeHTML(asset.code)} · NUP ${escapeHTML(asset.register)}</p><div class="qr">${svg}</div><p class="token">${escapeHTML(asset.qrToken)}</p><p>Keperluan internal · ${escapeHTML(SATRIA_CONFIG.organization)}</p></div><script>window.onload=function(){window.focus();window.print();};<\/script></body></html>`);
     popup.document.close();
     popup.opener = null;
   }
@@ -786,7 +815,7 @@
       <div class="scanner-modal"><h2>Pindai QR aset</h2><p>Arahkan kamera ke label SATRIA BMN. Detail aset hanya ditampilkan dari data lokal perangkat ini.</p>
       <div class="scanner-video-wrap" id="scanner-video-wrap"><div class="scanner-placeholder" id="scanner-placeholder">Menyiapkan kamera…</div><video id="scanner-video" muted playsinline hidden></video></div>
       <p class="scanner-status" id="scanner-status" aria-live="polite">Jika kamera tidak tersedia, masukkan token QR secara manual.</p>
-      <form class="manual-scan" id="manual-scan-form"><label class="sr-only" for="manual-qr-token">Token QR</label><input id="manual-qr-token" name="token" autocomplete="off" placeholder="Contoh: SATRIA:BMN:001" /><button class="button button--primary" type="submit">Cari aset</button></form></div>
+      <form class="manual-scan" id="manual-scan-form"><label class="sr-only" for="manual-qr-token">Token QR</label><input id="manual-qr-token" name="token" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Contoh: SATRIA:BMN:001" /><button class="button button--primary" type="submit">Cari aset</button></form></div>
     `);
     startScanner();
   }
@@ -798,52 +827,116 @@
     node.classList.toggle("is-error", Boolean(error));
   }
 
+  const scriptLoads = {};
+
+  function loadScript(src) {
+    if (!scriptLoads[src]) {
+      scriptLoads[src] = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = () => {
+          delete scriptLoads[src];
+          reject(new Error("Pustaka pemindai QR tidak dapat dimuat."));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return scriptLoads[src];
+  }
+
+  async function createQrDetector(video) {
+    // 1) Pemindai bawaan browser (Chrome/Edge Android, macOS, ChromeOS).
+    if (window.BarcodeDetector) {
+      try {
+        const formats = typeof window.BarcodeDetector.getSupportedFormats === "function"
+          ? await window.BarcodeDetector.getSupportedFormats() : ["qr_code"];
+        if (formats.includes("qr_code")) {
+          const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          return async () => {
+            const results = await detector.detect(video);
+            return results && results[0] && results[0].rawValue ? results[0].rawValue : null;
+          };
+        }
+      } catch (error) { /* lanjut ke pemindai cadangan */ }
+    }
+    // 2) Cadangan jsQR untuk iPhone/iPad, Firefox, dan Chrome Windows.
+    await loadScript("js/vendor/jsQR.min.js");
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    return async () => {
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      if (!width || !height || typeof window.jsQR !== "function") return null;
+      const scale = Math.min(1, 720 / Math.max(width, height));
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = context.getImageData(0, 0, canvas.width, canvas.height);
+      const result = window.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+      return result && result.data ? result.data : null;
+    };
+  }
+
+  function cameraErrorMessage(error) {
+    const name = error && error.name;
+    if (name === "NotAllowedError" || name === "SecurityError") return "Izin kamera ditolak. Izinkan kamera di pengaturan browser, atau masukkan token secara manual.";
+    if (name === "NotFoundError" || name === "OverconstrainedError") return "Perangkat ini tidak memiliki kamera yang dapat dipakai. Masukkan token secara manual.";
+    if (name === "NotReadableError") return "Kamera sedang dipakai aplikasi lain. Tutup aplikasi tersebut lalu coba lagi.";
+    return (error && error.message) || "Kamera tidak dapat digunakan. Masukkan token secara manual.";
+  }
+
   async function startScanner() {
     const video = $("#scanner-video");
     const placeholder = $("#scanner-placeholder");
     if (!video) return;
-    if (!window.BarcodeDetector || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      if (placeholder) placeholder.textContent = "Pemindaian kamera belum didukung di peramban ini.";
-      scannerStatus("Masukkan token QR secara manual atau gunakan browser Chrome/Edge versi terbaru.");
+    if (!window.isSecureContext) {
+      if (placeholder) placeholder.textContent = "Kamera hanya dapat dipakai melalui HTTPS atau localhost.";
+      scannerStatus("Buka aplikasi melalui alamat HTTPS, atau masukkan token QR secara manual.");
       return;
     }
-    let detector;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (placeholder) placeholder.textContent = "Browser ini tidak mendukung akses kamera.";
+      scannerStatus("Masukkan token QR secara manual atau gunakan browser versi terbaru.");
+      return;
+    }
+    const scanner = { stream: null, timer: null, stopped: false, lastToken: null };
+    state.scanner = scanner;
     try {
-      detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+      const detect = await createQrDetector(video);
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-      if (!$("#scanner-video")) {
+      if (scanner.stopped || state.scanner !== scanner || !$("#scanner-video")) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      const scanner = { stream, timer: null, stopped: false, detector };
-      state.scanner = scanner;
+      scanner.stream = stream;
       video.srcObject = stream;
       video.hidden = false;
       if (placeholder) placeholder.hidden = true;
       await video.play();
       scannerStatus("Kamera aktif. Arahkan ke QR Code.");
-      const detect = async () => {
-        if (scanner.stopped || state.scanner !== scanner || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-          if (!scanner.stopped && state.scanner === scanner) scanner.timer = window.setTimeout(detect, 300);
-          return;
+      const loop = async () => {
+        if (scanner.stopped || state.scanner !== scanner) return;
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          try {
+            const token = await detect();
+            if (token && token !== scanner.lastToken && !scanner.stopped) {
+              scanner.lastToken = token;
+              if (await handleScannedToken(token)) return;
+              // Token tidak dikenal: tetap memindai, abaikan QR yang sama selama 3 detik.
+              window.setTimeout(() => { scanner.lastToken = null; }, 3000);
+            }
+          } catch (error) { /* frame belum siap; lanjutkan */ }
         }
-        try {
-          const results = await detector.detect(video);
-          if (results && results.length && results[0].rawValue) {
-            const token = results[0].rawValue;
-            stopScanner();
-            await handleScannedToken(token);
-            return;
-          }
-        } catch (error) {
-          // Perangkat dapat sementara belum memiliki frame; lanjutkan pemindaian.
-        }
-        if (!scanner.stopped && state.scanner === scanner) scanner.timer = window.setTimeout(detect, 350);
+        if (!scanner.stopped && state.scanner === scanner) scanner.timer = window.setTimeout(loop, 250);
       };
-      detect();
+      loop();
     } catch (error) {
-      if (placeholder) placeholder.textContent = "Kamera tidak dapat digunakan.";
-      scannerStatus("Izin kamera ditolak atau perangkat tidak memiliki kamera. Gunakan token QR manual.", true);
+      if (scanner.stopped) return;
+      stopScanner();
+      if (placeholder) { placeholder.hidden = false; placeholder.textContent = "Kamera tidak dapat digunakan."; }
+      video.hidden = true;
+      scannerStatus(cameraErrorMessage(error), true);
     }
   }
 
@@ -858,15 +951,32 @@
 
   async function handleScannedToken(rawToken) {
     const token = String(rawToken || "").trim().toUpperCase();
+    if (!token) {
+      scannerStatus("Masukkan token QR terlebih dahulu.", true);
+      return false;
+    }
     const asset = await SATRIA_DB.findAssetByQr(token);
     if (!asset) {
-      scannerStatus("Token QR tidak ditemukan di inventaris lokal ini.", true);
-      return;
+      scannerStatus(`Token "${token.slice(0, 40)}" tidak ditemukan di inventaris perangkat ini.`, true);
+      return false;
     }
     closeModal();
     setRoute("inventory");
     await openAssetDetail(asset.id);
     showToast(`Aset ditemukan: ${asset.name}.`);
+    return true;
+  }
+
+  async function deleteAsset(assetId) {
+    const asset = state.assets.find((item) => item.id === assetId);
+    if (!asset) return;
+    const confirmed = window.confirm(`Hapus "${asset.name}" (${asset.code} / NUP ${asset.register}) beserta riwayat pemeriksaannya dari perangkat ini?\n\nGunakan hanya untuk data yang salah input. Aset yang tidak lagi dipakai sebaiknya diubah statusnya menjadi Nonaktif.`);
+    if (!confirmed) return;
+    await SATRIA_DB.deleteAsset(asset.id);
+    closeModal();
+    await refreshData();
+    renderAll();
+    showToast(`Aset "${asset.name}" dihapus.`);
   }
 
   async function dispatchAction(action, idValue) {
@@ -877,6 +987,7 @@
     if (action === "download-qr") return downloadQr(idValue);
     if (action === "print-qr") return printQr(idValue);
     if (action === "import-confirm") return confirmImport();
+    if (action === "delete") return deleteAsset(idValue);
   }
 
   function bindEvents() {
@@ -905,7 +1016,12 @@
     $("#scan-qr-button").addEventListener("click", openScanModal);
     $("#mobile-qr-button").addEventListener("click", openScanModal);
     $("#mobile-menu-button").addEventListener("click", toggleMobileMenu);
-    window.addEventListener("hashchange", () => setRoute(window.location.hash.slice(1)));
+    window.addEventListener("hashchange", () => {
+      const route = window.location.hash.slice(1) || "dashboard";
+      if (!pageMeta[route]) return;
+      if (!$("#modal-layer").hidden) closeModal();
+      setRoute(route);
+    });
     $("#dismiss-notice").addEventListener("click", () => {
       $(".prototype-notice").hidden = true;
       try { window.localStorage.setItem("satria-notice-dismissed", "true"); } catch (error) { /* penyimpanan privat dapat diblokir */ }
@@ -937,7 +1053,12 @@
     });
     $("#report-print-button").addEventListener("click", () => window.print());
     $("#download-template-button").addEventListener("click", downloadTemplate);
-    $("#import-file-input").addEventListener("change", (event) => handleImportFile(event.target.files[0]).catch((error) => showToast(error.message || "Berkas tidak dapat dibaca.", true)));
+    $("#import-file-input").addEventListener("change", (event) => {
+      const file = event.target.files[0];
+      handleImportFile(file)
+        .catch((error) => showToast(error.message || "Berkas tidak dapat dibaca.", true))
+        .finally(() => { event.target.value = ""; });
+    });
     $("#reset-demo-button").addEventListener("click", async () => {
       const confirmed = window.confirm("Pulihkan seluruh data lokal menjadi 7 data contoh? Data yang telah diimpor di perangkat ini akan dihapus.");
       if (!confirmed) return;
@@ -954,14 +1075,22 @@
     });
 
     document.addEventListener("submit", (event) => {
-      if (event.target.matches("#asset-form")) {
+      const form = event.target;
+      const guarded = (handler, fallback) => {
         event.preventDefault();
-        handleAssetSubmit(event.target).catch((error) => showFormError(event.target, error.message || "Data aset tidak dapat disimpan."));
-      }
-      if (event.target.matches("#inspection-form")) {
-        event.preventDefault();
-        handleInspectionSubmit(event.target).catch((error) => showFormError(event.target, error.message || "Pemeriksaan tidak dapat disimpan."));
-      }
+        if (form.dataset.busy === "true") return;
+        form.dataset.busy = "true";
+        const buttons = $$("button[type=submit]", form);
+        buttons.forEach((button) => { button.disabled = true; });
+        handler(form)
+          .catch((error) => showFormError(form, error.message || fallback))
+          .finally(() => {
+            form.dataset.busy = "false";
+            buttons.forEach((button) => { button.disabled = false; });
+          });
+      };
+      if (form.matches("#asset-form")) guarded(handleAssetSubmit, "Data aset tidak dapat disimpan.");
+      if (form.matches("#inspection-form")) guarded(handleInspectionSubmit, "Pemeriksaan tidak dapat disimpan.");
       if (event.target.matches("#manual-scan-form")) {
         event.preventDefault();
         const token = new FormData(event.target).get("token");

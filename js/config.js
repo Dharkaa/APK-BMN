@@ -26,7 +26,9 @@
       "penanggung_jawab",
       "kondisi",
       "status",
-      "keterangan"
+      "keterangan",
+      "pemeriksaan_terakhir",
+      "token_qr"
     ],
     defaultAssets: [
       {
