@@ -1,0 +1,5 @@
+Firebase JavaScript SDK v11.10.0 (firebase-app, firebase-auth, firebase-firestore)
+Hak cipta Google LLC. Dilisensikan di bawah Apache License 2.0 (lisensi yang sama dengan js/vendor/LICENSE-jsQR.txt).
+Sumber: https://github.com/firebase/firebase-js-sdk
+Berkas di sini adalah build browser resmi dari paket npm "firebase@11.10.0"; satu-satunya perubahan adalah
+path impor firebase-app.js diubah dari URL gstatic.com menjadi berkas lokal "./firebase-app.js".
